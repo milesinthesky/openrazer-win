@@ -6,6 +6,26 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.11] - 2026-11-29
+
+### Added
+
+- **Ignored apps are listed too**: the *Switching by app* panel on the Profiles
+  tab has an "N apps ignored" button opening a dialog that lists them, each with
+  a ✕ to let it be listed and asked about again (`appwatch.resolve` `unignore`).
+
+### Fixed
+
+- **An app no longer vanishes from "Apps seen lately" when its window closes**:
+  closing the prompt window now only dismisses the prompt (`dismiss`) -- the app
+  stays in the list so it can still be linked.  The prompt also closes by
+  itself when another window comes to the front.
+- **Faster switching**: poll/debounce defaults are now 0.5 s / 0.8 s; the old
+  1.0 / 1.5 values found in existing appwatch.json files are remapped on load.
+- **The recent-apps rows no longer overlap in a narrow window**: the profile
+  picker has its own line, the "Ignore this time" / "Never ask" buttons the
+  next one.
+
 ## [1.7.10] - 2026-11-29
 
 ### Fixed
