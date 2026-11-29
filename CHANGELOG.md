@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.2] - 2026-11-29
+
 ### Added
 
 - **Profiles carry button bindings**: a profile now records the device's macro-key
