@@ -125,6 +125,8 @@ pub struct Snapshot {
     pub integrations: Value,
     /// Snap Tap, as the daemon has it.
     pub snaptap: Value,
+    /// The daemon's own settings, as `settings.get` returns them.
+    pub daemon_settings: Value,
     /// Why the daemon refused the last change to the programs Snap Tap stays
     /// out of. The panel shows it under the box, where the name was typed.
     pub snaptap_deny_error: Option<String>,
@@ -167,6 +169,8 @@ pub enum Command {
     Integration { name: String, enabled: bool, port: Option<u16> },
     /// Change Snap Tap: whichever of `snaptap.set`'s parameters are given.
     SnapTap(Value),
+    /// Set a daemon-side setting, e.g. whether the active profile follows changes.
+    Settings { auto_keep_profile: bool },
 }
 
 /// What to re-read after a call succeeds.
@@ -279,6 +283,7 @@ impl Worker {
         let effects = self.with(|c| c.call("effect.status", json!({}))).unwrap_or(Value::Null);
         let integrations = self.with(|c| c.call("integration.status", json!({}))).unwrap_or(Value::Null);
         let snaptap = self.with(|c| c.call("snaptap.status", json!({}))).unwrap_or(Value::Null);
+        let daemon_settings = self.with(|c| c.call("settings.get", json!({}))).unwrap_or(json!({}));
         let devices: Vec<Device> = devices.as_array().map(|rows| rows.iter().map(parse_device).collect()).unwrap_or_default();
         let software = effects
             .get("active")
@@ -300,6 +305,7 @@ impl Worker {
             shared.software_options = software_options;
             shared.integrations = integrations;
             shared.snaptap = snaptap;
+            shared.daemon_settings = daemon_settings;
             let new = devices.iter().filter(|d| first || !shared.details.contains_key(&d.serial)).map(|d| d.serial.clone()).collect();
             shared.devices = devices;
             new
@@ -716,6 +722,15 @@ impl Worker {
                 // Even after an error: the profile may have been made and
                 // switched to half way, and the page should show what is there.
                 self.after_switch(&serial);
+            }
+            Command::Settings { auto_keep_profile } => {
+                let result = self.with(|c| c.call("settings.set", json!({ "auto_keep_profile": auto_keep_profile })));
+                if let Err(error) = &result {
+                    self.toast(error.to_string(), true);
+                }
+                if let Ok(value) = self.with(|c| c.call("settings.get", json!({}))) {
+                    self.shared.lock().unwrap().daemon_settings = value;
+                }
             }
             Command::MacroSet { serial, key, action } => {
                 let result = self.with(|c| c.call("macro.set", json!({ "serial": serial, "key": key, "action": action })));

@@ -5,11 +5,13 @@ serves an explicitly whitelisted RPC surface to local clients.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
 import socketserver
 import sys
+import tempfile
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -133,6 +135,11 @@ class DaemonService:
                  openrgb_port: Optional[int] = None):
         self.persistence = persistence or Persistence()
         self.profiles = profiles if profiles is not None else ProfileStore()
+        self.settings_path = os.path.join(os.path.dirname(self.persistence.path), 'settings.json')
+        #: Whether every change is written into the profile a device follows.
+        #: The Profiles tab in Studio switches it; off, only the save button
+        #: on a profile records what the device has now.
+        self.auto_keep_active_profile = self._load_settings().get('auto_keep_active_profile', True)
         self.manager = DeviceManager(backend=backend, persistence=self.persistence)
         self.effects = (EffectEngine(self.manager, persistence=self.persistence)
                         if enable_effects else None)
@@ -640,6 +647,8 @@ class DaemonService:
         spares the user a save button.  Under the lock _switch holds, so that a
         change made meanwhile cannot land, half of each, in the profile left."""
         with self._lock:
+            if not self.auto_keep_active_profile:
+                return
             if self.profiles.active(device.serial) is None:
                 return
             try:
@@ -774,6 +783,48 @@ class DaemonService:
             raise RpcError(INVALID_PARAMS, str(error)) from error
         return {'name': name}
 
+    # -- daemon settings -------------------------------------------------------
+    def rpc_settings_get(self) -> dict:
+        return {'auto_keep_active_profile': self.auto_keep_active_profile}
+
+    def rpc_settings_set(self, auto_keep_active_profile=None) -> dict:
+        if auto_keep_active_profile is not None:
+            if not isinstance(auto_keep_active_profile, bool):
+                raise RpcError(INVALID_PARAMS, 'auto_keep_active_profile must be a boolean')
+            self.auto_keep_active_profile = auto_keep_active_profile
+            self._save_settings()
+        return self.rpc_settings_get()
+
+    def _load_settings(self) -> dict:
+        try:
+            with open(self.settings_path, encoding='utf-8') as handle:
+                data = json.load(handle)
+            return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError):
+            logger.warning('ignoring unreadable settings file %s', self.settings_path,
+                           exc_info=True)
+            return {}
+
+    def _save_settings(self) -> None:
+        directory = os.path.dirname(self.settings_path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        handle = tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=directory or None,
+                                             delete=False, prefix='settings-', suffix='.json')
+        try:
+            with handle:
+                json.dump({'auto_keep_active_profile': self.auto_keep_active_profile},
+                          handle, indent=1)
+            os.replace(handle.name, self.settings_path)
+        except OSError:
+            logger.warning('could not write %s', self.settings_path, exc_info=True)
+            try:
+                os.unlink(handle.name)
+            except OSError:
+                pass
+
 
 class RpcHandler(socketserver.StreamRequestHandler):
     """One client connection: authenticate once, then serve requests."""
@@ -872,6 +923,8 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'daemon.version': service.rpc_version,
             'daemon.rescan': service.rpc_rescan,
             'daemon.persistence': service.rpc_persistence,
+            'settings.get': service.rpc_settings_get,
+            'settings.set': service.rpc_settings_set,
             'devices.list': service.rpc_list_devices,
             'devices.unsupported': service.rpc_unsupported,
             'device.capabilities': service.rpc_capabilities,

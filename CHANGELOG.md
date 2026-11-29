@@ -6,6 +6,8 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.4] - 2026-11-29
+
 ### Added
 
 - **Save the current settings into an existing profile**: each profile in Studio's
@@ -13,6 +15,11 @@ uses [semantic versioning](https://semver.org/).
   switching to it (`profile.update`).
 - Studio's *Buttons* tab now follows profile switches: the live bindings are
   re-read when a profile is applied, whether Studio or `appwatch` applied it.
+- **Setting: keep the active profile up to date** (Profiles tab, on by default).
+  Off, changes are no longer written into the profile a device follows as they
+  are made; they stay on the device until that profile is loaded again, and the
+  save button on a profile records them on demand.  The daemon keeps the setting
+  in `settings.json` (`settings.get` / `settings.set`).
 
 ## [1.7.3] - 2026-11-29
 

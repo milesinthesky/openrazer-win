@@ -676,6 +676,12 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     app.save_settings();
                 }
             });
+            widgets::panel(ui, t("Active profile"), |ui| {
+                let mut on = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
+                if widgets::toggle_row(ui, t("Keep the active profile up to date"), t("On: every change is written into the active profile as you make it. Off: changes stay on the device; use the save button on a profile to record them."), &mut on) {
+                    app.send(Command::Settings { auto_keep_profile: on });
+                }
+            });
             return;
         }
         let count = profiles.len().to_string();

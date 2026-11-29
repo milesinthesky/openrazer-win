@@ -447,6 +447,9 @@ pub const RU: &[(&str, &str)] = &[
     ("Profile “{}” deleted", "Профиль «{}» удалён"),
     ("Profile “{}” now holds the current settings", "Профиль «{}» теперь содержит текущие настройки"),
     ("Save the current settings into this profile", "Сохранить текущие настройки в этот профиль"),
+    ("Active profile", "Активный профиль"),
+    ("Keep the active profile up to date", "Обновлять активный профиль на лету"),
+    ("On: every change is written into the active profile as you make it. Off: changes stay on the device; use the save button on a profile to record them.", "Вкл: каждое изменение сразу записывается в активный профиль. Выкл: изменения остаются на устройстве — нажмите кнопку сохранения у профиля, чтобы их записать."),
     // -- settings --------------------------------------------------------------------------
     ("{} s", "{} с"),
     ("{} h {} min", "{} ч {} мин"),
