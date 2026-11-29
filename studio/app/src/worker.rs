@@ -724,7 +724,7 @@ impl Worker {
                 self.after_switch(&serial);
             }
             Command::Settings { auto_keep_profile } => {
-                let result = self.with(|c| c.call("settings.set", json!({ "auto_keep_profile": auto_keep_profile })));
+                let result = self.with(|c| c.call("settings.set", json!({ "auto_keep_active_profile": auto_keep_profile })));
                 if let Err(error) = &result {
                     self.toast(error.to_string(), true);
                 }

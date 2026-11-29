@@ -207,11 +207,11 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         Tab::Power => power(app, ui, &device, snap),
         Tab::Profiles => profiles(app, ui, &device, snap),
         Tab::Keys => {
-            if snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_some_and(|c| c["onboard_buttons"] == true) {
-                super::onboard::panel(app, ui, &device, snap);
-                ui.add_space(theme::GAP);
-            }
             super::macros::device_keys(app, ui, &device, snap);
+            if snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_some_and(|c| c["onboard_buttons"] == true) {
+                ui.add_space(theme::GAP);
+                super::onboard::panel(app, ui, &device, snap);
+            }
         }
         Tab::About => about(app, ui, &device, snap),
         Tab::Lighting => {}
