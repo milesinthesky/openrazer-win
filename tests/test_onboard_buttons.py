@@ -240,6 +240,17 @@ def test_other_mice_are_not_offered_it(persistence, basilisk):
     assert basilisk[0].capabilities()['onboard_buttons'] is True
 
 
+def test_the_deathadder_v3_pro_is_offered_onboard_buttons(persistence):
+    device, _ = make_device(0x00B7, persistence)
+    try:
+        assert device.capabilities()['onboard_buttons'] is True
+        old = device.set_button_binding(1, 5, 'middle')
+        assert old['action'] == 'forward'
+        assert device.get_button_binding(1, 5)['action'] == 'middle'
+    finally:
+        device.transport.close()
+
+
 # -- writing ---------------------------------------------------------------
 
 def test_a_button_is_rebound(basilisk):

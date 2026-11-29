@@ -149,10 +149,15 @@ class DeviceError(Exception):
 #: offered them until someone checks.  The Viper Ultimate's four side buttons
 #: all reach Windows as back and forward, so only its onboard bindings can tell
 #: the right-hand pair from the left (issue #24, checked by its reporter).
+#: The DeathAdder V3 Pro answers the same commands: 0x00B7 read back in a probe
+#: on 2026-11-29, 0x00C3 is its alternate interface; every write is read back
+#: and rolled back if the mouse disagrees.
 ONBOARD_BUTTON_PIDS = frozenset({
     0x0099,  # Basilisk V3
     0x007A,  # Viper Ultimate, on the cable
     0x007B,  # Viper Ultimate, on its receiver
+    0x00B7,  # DeathAdder V3 Pro, on its 2.4 GHz receiver
+    0x00C3,  # DeathAdder V3 Pro, alternate interface
 })
 
 #: Metadata block of an onboard profile: 250 bytes, read 75 at a time, with the

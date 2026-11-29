@@ -6,6 +6,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-11-29
+
+### Added
+
+- **Onboard button memory of the DeathAdder V3 Pro** (1532:00B7 on its 2.4 GHz
+  receiver, 00C3 alternate): probe-verified, so Studio's *Buttons* tab can rebind
+  the mouse's buttons straight into the mouse -- written, read back, and rolled
+  back if the mouse disagrees.  `openrazer-win buttons` still reads any mouse
+  without writing.
+
 ## [1.7.2] - 2026-11-29
 
 ### Added
