@@ -6,6 +6,33 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.9] - 2026-11-29
+
+### Added
+
+- **Only games are detected now**: an app is listed or prompted about only when
+  its window is fullscreen or borderless-windowed (covers the screen, no
+  caption or frame), or when its path is under a known game launcher (Steam,
+  Epic, Xbox, GOG).  Ordinary apps are ignored, and so are our own executables
+  (`openrazer-studio.exe` no longer lands in the list).
+- **"Ignore this time" and "Never ask for this app" buttons on each row of the
+  recent-apps list** (Profiles tab): the first drops the app from the list until
+  the daemon restarts; the second persists it in the `ignored` list.
+- **Links made by the prompt now show on the profile row** ("Linked apps"),
+  read from the daemon's `appwatch.json`; the ✕ unlinks them
+  (`appwatch.resolve` with action `unlink`).
+
+### Fixed
+
+- **Rules and defaults made with a product-id selector (`-d 00c3`) now match**:
+  appwatch's device matching also compares the device's pid hex, so
+  `appwatch add cs2.exe FPS -d 00c3` really applies on a 1532:00c3 device.
+- The recent-apps rows no longer truncate the profile picker to "...": each app
+  is on two lines, picker and buttons below.
+- `appwatch.resolve` "assign" records the applied profile in the watcher's own
+  state, and every rule/default application is logged at INFO in the daemon
+  log (check `daemon.log` if a link ever seems not to fire).
+
 ## [1.7.8] - 2026-11-29
 
 ### Added
