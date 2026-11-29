@@ -6,6 +6,18 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.5] - 2026-11-29
+
+### Fixed
+
+- **Studio: toggling "Keep the active profile up to date" no longer shows an
+  error** -- the app now sends the `settings.set` parameter under the name the
+  daemon expects (`auto_keep_active_profile`); before, switching the option off
+  raised `rpc_settings_set() got an unexpected keyword argument
+  'auto_keep_profile'`.
+- **Buttons tab order**: the *Live* section is now on top, and *Saved in the
+  mouse* is below it.
+
 ## [1.7.4] - 2026-11-29
 
 ### Added
