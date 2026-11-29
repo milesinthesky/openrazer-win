@@ -75,11 +75,17 @@ def _win32():
     user32.SetWinEventHook.restype = wintypes.HANDLE
     user32.UnhookWinEvent.argtypes = (wintypes.HANDLE,)
     user32.UnhookWinEvent.restype = wintypes.BOOL
+    user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+    user32.GetWindowRect.restype = wintypes.BOOL
+    user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+    user32.GetWindowLongW.restype = ctypes.c_long
+    user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+    user32.GetSystemMetrics.restype = ctypes.c_int
     return user32, kernel32, procedure_type
 
 
-def foreground_exe() -> Optional[str]:
-    """The lower-cased file name of the program in front, if it can be had."""
+def foreground_process_path() -> Optional[str]:
+    """The full path of the program in front, if it can be had."""
     win32 = _win32()
     if win32 is None:
         return None
@@ -101,7 +107,51 @@ def foreground_exe() -> Optional[str]:
             return None
     finally:
         kernel32.CloseHandle(process)
-    return os.path.basename(path.value).lower()
+    return path.value
+
+
+def foreground_exe() -> Optional[str]:
+    """The lower-cased file name of the program in front, if it can be had."""
+    path = foreground_process_path()
+    return os.path.basename(path).lower() if path else None
+
+
+#: Window styles: a fullscreen or borderless window has neither a caption nor
+#: a sizing frame, and covers the screen.
+_WS_CAPTION = 0x00C00000
+_WS_THICKFRAME = 0x00040000
+_GWL_STYLE = -16
+_SM_CXSCREEN = 0
+_SM_CYSCREEN = 1
+
+
+def foreground_fullscreen() -> Optional[bool]:
+    """True when the foreground window covers the primary screen and has no
+    caption or frame -- i.e. a fullscreen or borderless-windowed app (v1.7.9).
+
+    None where there is no Win32 or no foreground window.
+    """
+    win32 = _win32()
+    if win32 is None:
+        return None
+    from ctypes import wintypes
+
+    user32, _, _ = win32
+    window = user32.GetForegroundWindow()
+    if not window:
+        return None
+    rect = wintypes.RECT()
+    if not user32.GetWindowRect(window, ctypes.byref(rect)):
+        return None
+    width = user32.GetSystemMetrics(_SM_CXSCREEN)
+    height = user32.GetSystemMetrics(_SM_CYSCREEN)
+    if not width or not height:
+        return None
+    style = user32.GetWindowLongW(window, _GWL_STYLE) & 0xFFFFFFFF
+    covers = (rect.right - rect.left) >= width - 2 and (rect.bottom - rect.top) >= height - 2 \
+        and rect.left <= 2 and rect.top <= 2
+    frameless = not (style & (_WS_CAPTION | _WS_THICKFRAME))
+    return bool(covers and frameless)
 
 
 def key_is_down(vk: int) -> bool:

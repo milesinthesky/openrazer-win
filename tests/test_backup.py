@@ -173,7 +173,8 @@ def test_daemon_appwatch_prompt_rpc(tmp_path):
         path = str(tmp_path / 'appwatch.json')
         AppWatchConfig({'enabled': True, 'debounce_s': 0.05, 'rules': []}).save(path)
         service.appwatch = AppWatcher(service, path=path, foreground=lambda: 'game.exe',
-                                      now=time.monotonic, sleep=lambda _s: None)
+                                      now=time.monotonic, sleep=lambda _s: None,
+                                      fullscreen=lambda: True, process_path=lambda: '')
         service.appwatch.tick()
         time.sleep(0.1)
         service.appwatch.tick()

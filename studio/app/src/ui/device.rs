@@ -707,7 +707,7 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     widgets::empty_state(ui, t("None yet."), t("Create one, then switch between them in one click."), |_| {});
                 }
                 for profile in &profiles {
-                    profile_row(app, ui, &serial, profile, &profiles);
+                    profile_row(app, ui, &serial, profile, &profiles, snap, device.name.as_str(), device.pid);
                 }
             },
         );
@@ -727,41 +727,55 @@ fn recent_apps(app: &mut App, ui: &mut egui::Ui, serial: &str, snap: &Snapshot, 
         for entry in recent.iter().rev() {
             let exe = entry["exe"].as_str().unwrap_or_default().to_string();
             let seen = entry["seen"].as_str().unwrap_or_default().to_string();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                widgets::icon(ui, icon::GAME, 14.0, TEXT_DIM);
-                ui.label(RichText::new(&exe).color(TEXT));
-                if !seen.is_empty() {
-                    ui.label(widgets::dim(&seen));
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(Button::ghost(t("Forget")).small()).on_hover_text(t("Remove it from this list")).clicked() {
-                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "forget", profile: None, device: None });
-                    }
-                    let id = egui::Id::new(("recent-pick", &exe));
-                    let mut current = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-                    let shown = if current.is_empty() { t("Pick a profile…").to_string() } else { current.clone() };
-                    widgets::select(ui, id, shown, 150.0, |ui| {
-                        for profile in profiles {
-                            let name = profile["name"].as_str().unwrap_or_default();
-                            if widgets::option(ui, current == name, name).clicked() {
-                                current = name.to_string();
-                            }
-                        }
-                    });
-                    ui.ctx().data_mut(|d| d.insert_temp(id, current.clone()));
-                    if !current.is_empty() {
-                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "assign", profile: Some(current), device: Some(serial.to_string()) });
-                        ui.ctx().data_mut(|d| d.insert_temp(id, String::new()));
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    widgets::icon(ui, icon::GAME, 14.0, TEXT_DIM);
+                    ui.label(RichText::new(&exe).color(TEXT));
+                    if !seen.is_empty() {
+                        ui.label(widgets::dim(&seen));
                     }
                 });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if profiles.is_empty() {
+                        ui.label(widgets::dim(t("No profiles on this device yet.")));
+                    } else {
+                        let id = egui::Id::new(("recent-pick", &exe));
+                        let mut current = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                        let shown = if current.is_empty() { t("Pick a profile…").to_string() } else { current.clone() };
+                        let width = (ui.available_width() - 280.0).clamp(150.0, 240.0);
+                        widgets::select(ui, id, shown, width, |ui| {
+                            for profile in profiles {
+                                let name = profile["name"].as_str().unwrap_or_default();
+                                if widgets::option(ui, current == name, name).clicked() {
+                                    current = name.to_string();
+                                }
+                            }
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(id, current.clone()));
+                        if !current.is_empty() {
+                            app.send(Command::AppwatchResolve { exe: exe.clone(), action: "assign", profile: Some(current), device: Some(serial.to_string()) });
+                            ui.ctx().data_mut(|d| d.insert_temp(id, String::new()));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.add(Button::ghost(t("Never ask for this app")).small()).on_hover_text(t("Never list or ask about it again")).clicked() {
+                            app.send(Command::AppwatchResolve { exe: exe.clone(), action: "never", profile: None, device: None });
+                        }
+                        if ui.add(Button::ghost(t("Ignore this time")).small()).on_hover_text(t("Remove it from this list until the daemon restarts")).clicked() {
+                            app.send(Command::AppwatchResolve { exe: exe.clone(), action: "ignore", profile: None, device: None });
+                        }
+                    });
+                });
             });
-            ui.add_space(4.0);
+            ui.add_space(6.0);
         }
     });
 }
 
-fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value]) {
+fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_json::Value, profiles: &[serde_json::Value], snap: &Snapshot, device_name: &str, pid: u16) {
     let name = profile["name"].as_str().unwrap_or_default().to_string();
     let saved = profile["saved"].as_str().unwrap_or_default();
     let is_default = app.settings.default_profiles.get(serial) == Some(&name);
@@ -825,17 +839,40 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
         // The apps that switch to it.
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            let linked: Vec<String> = app.settings.app_rules.iter().filter(|r| r.serial == serial && r.profile == name).map(|r| r.exe.clone()).collect();
+            // Links from Studio's own list, and from the daemon's appwatch.json
+            // (made by the unknown-app prompt or the list above).
+            let mut linked: Vec<(String, bool)> = app.settings.app_rules.iter()
+                .filter(|r| r.serial == serial && r.profile == name)
+                .map(|r| (r.exe.clone(), false)).collect();
+            let serial_l = serial.to_lowercase();
+            let name_l = device_name.to_lowercase();
+            let pid_l = format!("{pid:04x}");
+            if let Some(rules) = snap.appwatch.get("rules").and_then(|r| r.as_array()) {
+                for rule in rules {
+                    if rule["profile"].as_str().unwrap_or("") != name { continue; }
+                    let dev = rule["device"].as_str().unwrap_or("").to_lowercase();
+                    if !dev.is_empty() && !serial_l.contains(&dev) && !name_l.contains(&dev) && dev != pid_l { continue; }
+                    if let Some(exe) = rule["exe"].as_str() {
+                        if !linked.iter().any(|(e, _)| e == exe) {
+                            linked.push((exe.to_string(), true));
+                        }
+                    }
+                }
+            }
             ui.label(widgets::faint(if linked.is_empty() { t("No app linked") } else { t("Linked apps:") }));
-            for exe in &linked {
+            for (exe, from_daemon) in &linked {
                 Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin { left: 8, right: 2, top: 1, bottom: 1 }).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         widgets::icon(ui, icon::APP, 11.0, TEXT_DIM);
                         ui.label(RichText::new(exe).size(12.5).color(TEXT));
                         if ui.add(IconButton::new(icon::CLOSE, t("Unlink")).size(20.0)).clicked() {
-                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && &r.exe == exe));
-                            app.save_settings();
+                            if *from_daemon {
+                                app.send(Command::AppwatchResolve { exe: exe.clone(), action: "unlink", profile: None, device: Some(serial.to_string()) });
+                            } else {
+                                app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && &r.exe == exe));
+                                app.save_settings();
+                            }
                         }
                     });
                 });

@@ -40,6 +40,18 @@ NEVER_PROMPT = frozenset({
 #: How many recently seen, not yet linked apps are kept in the file (v1.7.7).
 MAX_RECENT = 20
 
+#: Our own executables, never worth listing or asking about (v1.7.9): the
+#: daemon's, the control panel's and Studio's own.
+OWN_EXES = frozenset({
+    os.path.basename(sys.executable).lower(),
+    'openrazer-win.exe', 'openrazer-win-gui.exe',
+    'openrazer-studio.exe', 'openrazer-studio-setup.exe',
+})
+
+#: Path fragments that mark a game launcher's install, so a windowed game is
+#: still recognised (v1.7.9).
+GAME_PATH_MARKERS = ('steamapps', 'epic games', 'xboxgames', 'gog.com\\games')
+
 
 def config_path() -> str:
     return os.path.join(default_config_dir(), 'appwatch.json')
@@ -113,25 +125,27 @@ class AppWatchConfig:
             except OSError:
                 pass
 
-    def device_matches(self, selector: str, serial: str, name: str) -> bool:
+    def device_matches(self, selector: str, serial: str, name: str = '', pid: str = '') -> bool:
         key = str(selector or '').strip().lower()
-        return not key or key in serial.lower() or key in (name or '').lower()
+        return (not key or key in serial.lower() or key in (name or '').lower()
+                or (bool(pid) and key == pid.lower()))
 
-    def rule_for(self, exe: Optional[str], serial: str, name: str = '') -> Optional[dict]:
+    def rule_for(self, exe: Optional[str], serial: str, name: str = '',
+                 pid: str = '') -> Optional[dict]:
         key = normalize_exe(exe)
         if not key:
             return None
         for rule in self.rules:
             if normalize_exe(rule.get('exe')) != key:
                 continue
-            if not self.device_matches(rule.get('device'), serial, name):
+            if not self.device_matches(rule.get('device'), serial, name, pid):
                 continue
             return rule
         return None
 
-    def default_for(self, serial: str, name: str = '') -> Optional[str]:
+    def default_for(self, serial: str, name: str = '', pid: str = '') -> Optional[str]:
         for selector, profile in self.default_profiles.items():
-            if self.device_matches(selector, serial, name):
+            if self.device_matches(selector, serial, name, pid):
                 return profile
         return None
 
@@ -175,10 +189,14 @@ class AppWatcher:
     def __init__(self, service, path: Optional[str] = None,
                  foreground: Optional[Callable[[], Optional[str]]] = None,
                  now: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep):
+                 sleep: Callable[[float], None] = time.sleep,
+                 fullscreen: Optional[Callable[[], Optional[bool]]] = None,
+                 process_path: Optional[Callable[[], Optional[str]]] = None):
         self._service = service
         self._path = path or config_path()
         self._foreground = foreground
+        self._fullscreen = fullscreen
+        self._process_path = process_path
         self._now = now
         self._sleep = sleep
         self._stop = threading.Event()
@@ -192,8 +210,9 @@ class AppWatcher:
         self._pending_lock = threading.Lock()
         self._pending: Optional[dict] = None
         self._seq = 0
-        #: Exes already asked about this session, dismissed or not.
-        self._prompted: set = set()
+        #: Exes skipped for this session only: already asked about, or
+        #: answered "ignore this time" (v1.7.9).
+        self._session_skip: set = set()
 
     @property
     def config(self) -> AppWatchConfig:
@@ -208,6 +227,31 @@ class AppWatcher:
         except Exception:
             return None
 
+    def _fullscreen_window(self) -> Optional[bool]:
+        """True when the foreground window is fullscreen or borderless (v1.7.9)."""
+        if self._fullscreen is not None:
+            try:
+                return self._fullscreen()
+            except Exception:
+                return None
+        try:
+            from .keys.snaptap_host import foreground_fullscreen
+            return foreground_fullscreen()
+        except Exception:
+            return None
+
+    def _foreground_path(self) -> str:
+        if self._process_path is not None:
+            try:
+                return (self._process_path() or '').lower()
+            except Exception:
+                return ''
+        try:
+            from .keys.snaptap_host import foreground_process_path
+            return (foreground_process_path() or '').lower()
+        except Exception:
+            return ''
+
     def _reload_if_changed(self) -> None:
         try:
             mtime = os.path.getmtime(self._path)
@@ -219,7 +263,9 @@ class AppWatcher:
 
     def _devices(self) -> list:
         try:
-            return [(d.serial, getattr(d, 'name', '') or '') for d in self._service.manager.devices]
+            return [(d.serial, getattr(d, 'name', '') or '',
+                     '{0:04x}'.format(getattr(d, 'product_id', 0) or 0))
+                    for d in self._service.manager.devices]
         except Exception:
             logger.debug('device list unavailable', exc_info=True)
             return []
@@ -232,23 +278,34 @@ class AppWatcher:
             logger.warning('appwatch: could not load profile %r on %s: %s', profile, serial, error)
             return False
 
-    # -- the unknown-app prompt and recent list (v1.7.6, v1.7.7) ------------
+    # -- the unknown-app prompt and recent list (v1.7.6, v1.7.7, v1.7.9) -----
+    def _is_game(self, exe: Optional[str]) -> bool:
+        """Whether the foreground window looks like a game (v1.7.9): fullscreen
+        or borderless-windowed, or installed by a known game launcher."""
+        if self._fullscreen_window() is True:
+            return True
+        path = self._foreground_path()
+        return any(marker in path for marker in GAME_PATH_MARKERS)
+
     def _unknown_exe(self, exe: Optional[str]) -> Optional[str]:
-        """The foreground exe if it is an app worth listing: not a system
-        process, not ignored, not already linked to a profile."""
+        """The foreground exe if it is an app worth listing: not our own, not
+        a system process, not ignored or skipped this session, and not already
+        linked to a profile."""
         key = normalize_exe(exe)
         cfg = self._cfg
-        if not key or key in NEVER_PROMPT or key == os.path.basename(sys.executable).lower():
+        if not key or key in NEVER_PROMPT or key in OWN_EXES or key in self._session_skip:
             return None
         if cfg.is_ignored(key):
             return None
-        if any(cfg.rule_for(key, serial, name) is not None
-               for serial, name in self._devices()):
+        if any(cfg.rule_for(key, serial, name, pid) is not None
+               for serial, name, pid in self._devices()):
             return None
         return key
 
     def _note_recent(self, exe: Optional[str]) -> None:
-        """Keep the list of apps seen in front that no rule links yet."""
+        """Keep the list of games seen in front that no rule links yet."""
+        if not self._is_game(exe):
+            return
         key = self._unknown_exe(exe)
         if key is None:
             return
@@ -256,17 +313,17 @@ class AppWatcher:
             self._cfg.save(self._path)
 
     def _maybe_prompt(self, exe: Optional[str]) -> None:
-        """Record an unknown foreground exe as waiting for a profile choice."""
+        """Record an unknown game in front as waiting for a profile choice."""
         cfg = self._cfg
-        if not cfg.enabled or not cfg.prompt_unknown:
+        if not cfg.enabled or not cfg.prompt_unknown or not self._is_game(exe):
             return
         key = self._unknown_exe(exe)
-        if key is None or key in self._prompted or not self._devices():
+        if key is None or not self._devices():
             return
         with self._pending_lock:
             self._seq += 1
             self._pending = {'exe': key, 'seq': self._seq}
-        self._prompted.add(key)
+        self._session_skip.add(key)
         logger.info('appwatch: %s has no linked profile, asking which one', key)
 
     def pending(self) -> Optional[dict]:
@@ -296,19 +353,34 @@ class AppWatcher:
             cfg.drop_recent(key)
             cfg.save(self._path)
             if device:
-                self._apply(str(device), str(profile))
-            logger.info('appwatch: rule %s -> %s', key, profile)
+                if self._apply(str(device), str(profile)):
+                    self._applied[str(device)] = (str(profile), True)
+            logger.info('appwatch: rule %s -> %s (device %s)', key, profile, device)
             return {'rule': rule}
         if action == 'never':
             self._cfg.ignore(key)
             self._cfg.drop_recent(key)
             self._cfg.save(self._path)
             return {'ignored': key}
+        if action == 'unlink':
+            cfg = self._cfg
+            before = len(cfg.rules)
+            cfg.rules = [r for r in cfg.rules
+                         if not (normalize_exe(r.get('exe')) == key
+                                 and str(r.get('device') or '') == str(device or ''))]
+            if len(cfg.rules) != before:
+                cfg.save(self._path)
+                logger.info('appwatch: rule for %s removed (device %s)', key, device)
+            return {'unlinked': key, 'removed': before - len(cfg.rules)}
         if action == 'forget':
             self._cfg.drop_recent(key)
             self._cfg.save(self._path)
             return {'forgotten': key}
         if action == 'ignore':
+            # This session only: out of the recent list, not persisted.
+            self._session_skip.add(key)
+            self._cfg.drop_recent(key)
+            self._cfg.save(self._path)
             return {'ignored_once': key}
         raise ValueError('unknown action {0!r}'.format(action))
 
@@ -337,14 +409,14 @@ class AppWatcher:
             return
         self._note_recent(exe)
         self._maybe_prompt(exe)
-        for serial, name in self._devices():
-            rule = cfg.rule_for(exe, serial, name)
+        for serial, name, pid in self._devices():
+            rule = cfg.rule_for(exe, serial, name, pid)
             if rule is not None:
                 want = (str(rule.get('profile') or ''), True)
             else:
                 previous = self._applied.get(serial)
                 if previous is not None and previous[1]:
-                    default = cfg.default_for(serial, name)
+                    default = cfg.default_for(serial, name, pid)
                     want = (default, False) if default else None
                 else:
                     want = None
@@ -355,8 +427,11 @@ class AppWatcher:
             if current is not None and current[0] == profile:
                 self._applied[serial] = (profile, by_rule)
                 continue
-            if profile and self._apply(serial, profile):
-                self._applied[serial] = (profile, by_rule)
+            if profile:
+                logger.info('appwatch: %s%s -> profile %r on %s', exe,
+                            ' (rule)' if by_rule else ' (default)', profile, serial)
+                if self._apply(serial, profile):
+                    self._applied[serial] = (profile, by_rule)
 
     def start(self) -> None:
         if self._thread is not None:

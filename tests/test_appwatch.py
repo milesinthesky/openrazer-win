@@ -72,9 +72,10 @@ class FakeClock:
 
 
 class FakeService:
-    def __init__(self, serials=(('UNKNOWN_153200C3_0000', 'Razer DeathAdder V3 Pro'),), fail=False):
+    def __init__(self, serials=(('UNKNOWN_153200C3_0000', 'Razer DeathAdder V3 Pro'),), fail=False,
+                 product_id=0x00C3):
         self.manager = SimpleNamespace(
-            devices=[SimpleNamespace(serial=s, name=n) for s, n in serials])
+            devices=[SimpleNamespace(serial=s, name=n, product_id=product_id) for s, n in serials])
         self.applied = []
         self.fail = fail
 
@@ -232,7 +233,8 @@ class PromptConfigTest(unittest.TestCase):
             self.assertTrue(loaded.is_ignored('GAME.EXE'))
 
 
-def make_prompt_watcher(tmp, rules=(), foreground=None, enabled=True, extra=None, serials=None):
+def make_prompt_watcher(tmp, rules=(), foreground=None, enabled=True, extra=None, serials=None,
+                        fullscreen=lambda: True, process_path=lambda: ''):
     path = os.path.join(tmp, 'appwatch.json')
     data = {'enabled': enabled, 'debounce_s': 1.5, 'rules': [dict(r) for r in rules],
             'default_profiles': {'00c3': 'Bureau'}}
@@ -244,7 +246,8 @@ def make_prompt_watcher(tmp, rules=(), foreground=None, enabled=True, extra=None
     service = FakeService(serials=serials)
     watcher = AppWatcher(service, path=path,
                          foreground=foreground or SequenceForeground(['game.exe'] * 6),
-                         now=clock.now, sleep=lambda _s: None)
+                         now=clock.now, sleep=lambda _s: None,
+                         fullscreen=fullscreen, process_path=process_path)
     return watcher, service, clock, path
 
 
@@ -337,15 +340,27 @@ class PromptTest(unittest.TestCase):
         tick_n(watcher2, clock2, 3)
         self.assertIsNone(watcher2.pending())
 
-    def test_resolve_ignore_clears_pending_without_persisting(self):
+    def test_resolve_ignore_skips_for_this_session_only(self):
         watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
         tick_n(watcher, clock, 2)
+        self.assertEqual([e['exe'] for e in watcher.config.recent], ['game.exe'])
         watcher.resolve('game.exe', 'ignore')
         self.assertIsNone(watcher.pending())
+        # Out of the recent list, not in the persisted ignored list...
+        self.assertEqual(AppWatchConfig.load(path).recent, [])
         self.assertEqual(AppWatchConfig.load(path).ignored, [])
-        # Still not asked again this session.
+        # ...and not asked about again this session.
         tick_n(watcher, clock, 3)
         self.assertIsNone(watcher.pending())
+        self.assertEqual(watcher.config.recent, [])
+        # A fresh watcher (new daemon session) sees it again.
+        clock2 = FakeClock()
+        watcher2 = AppWatcher(watcher._service, path=path,
+                              foreground=SequenceForeground(['game.exe'] * 4),
+                              now=clock2.now, sleep=lambda _s: None,
+                              fullscreen=lambda: True, process_path=lambda: '')
+        tick_n(watcher2, clock2, 3)
+        self.assertEqual([e['exe'] for e in watcher2.config.recent], ['game.exe'])
 
     def test_resolve_rejects_bad_action(self):
         watcher, _, clock, _ = make_prompt_watcher(self.tmp.name)
@@ -360,6 +375,17 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(watcher.set_prompt(False), {'prompt_unknown': False})
         self.assertFalse(AppWatchConfig.load(path).prompt_unknown)
         tick_n(watcher, FakeClock(), 0)
+
+    def test_unlink_removes_the_rule(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        watcher.resolve('game.exe', 'assign', profile='FPS', device='UNKNOWN_153200C3_0000')
+        self.assertEqual(len(AppWatchConfig.load(path).rules), 1)
+        result = watcher.resolve('game.exe', 'unlink', device='UNKNOWN_153200C3_0000')
+        self.assertEqual(result['removed'], 1)
+        self.assertEqual(AppWatchConfig.load(path).rules, [])
+        # Unlinking again is a no-op.
+        self.assertEqual(watcher.resolve('game.exe', 'unlink', device='UNKNOWN_153200C3_0000')['removed'], 0)
 
     def test_set_enabled_persists(self):
         watcher, _, _, path = make_prompt_watcher(self.tmp.name)
@@ -425,6 +451,55 @@ class RecentTest(unittest.TestCase):
         watcher._cfg.save(path)
         watcher.resolve('other.exe', 'forget')
         self.assertEqual(AppWatchConfig.load(path).recent, [])
+
+
+class GameDetectionTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_not_fullscreen_and_no_launcher_path_is_not_a_game(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, fullscreen=lambda: False, process_path=lambda: r'C:\Tools\app.exe')
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+        self.assertEqual(watcher.config.recent, [])
+
+    def test_launcher_path_makes_a_windowed_game_count(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, fullscreen=lambda: False,
+            process_path=lambda: r'C:\Program Files (x86)\Steam\steamapps\common\CS2\game\cs2.exe')
+        tick_n(watcher, clock, 3)
+        self.assertEqual([e['exe'] for e in watcher.config.recent], ['game.exe'])
+        self.assertEqual(watcher.pending()['exe'], 'game.exe')
+
+    def test_own_exes_are_never_listed_even_fullscreen(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, foreground=SequenceForeground(['openrazer-studio.exe'] * 4),
+            fullscreen=lambda: True)
+        tick_n(watcher, clock, 4)
+        self.assertIsNone(watcher.pending())
+        self.assertEqual(watcher.config.recent, [])
+
+    def test_pid_hex_selector_matches_rules_and_defaults(self):
+        # A rule made with `appwatch add game.exe FPS -d 00c3` must match the
+        # device whose product id is 1532:00c3, whatever its serial says.
+        cfg = AppWatchConfig({'rules': [{'exe': 'game.exe', 'profile': 'FPS', 'device': '00c3'}],
+                              'default_profiles': {'00c3': 'Bureau'}})
+        rule = cfg.rule_for('game.exe', 'PM2517H26600324', 'Razer DeathAdder V3 Pro', '00c3')
+        self.assertIsNotNone(rule)
+        self.assertEqual(cfg.default_for('PM2517H26600324', 'Razer DeathAdder V3 Pro', '00c3'), 'Bureau')
+        self.assertIsNone(cfg.rule_for('game.exe', 'PM2517H26600324', 'Razer DeathAdder V3 Pro', '00b7'))
+        self.assertIsNone(cfg.default_for('PM2517H26600324', 'Other', '00b7'))
+        # ... and it applies through the watcher.
+        watcher, service, clock, _ = make_prompt_watcher(
+            self.tmp.name, rules=[{'exe': 'game.exe', 'profile': 'FPS', 'device': '00c3'}],
+            foreground=SequenceForeground(['game.exe'] * 4))
+        watcher._service.manager.devices[0].serial = 'PM2517H26600324'
+        tick_n(watcher, clock, 4)
+        self.assertIn(('PM2517H26600324', 'FPS'), service.applied)
 
 
 if __name__ == '__main__':

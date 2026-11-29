@@ -772,6 +772,7 @@ impl Worker {
                         match action {
                             "assign" => self.toast(tf("{} now loads the profile {}", &[&exe, &profile.clone().unwrap_or_default()]), false),
                             "never" => self.toast(tf("You will not be asked about {} again", &[&exe]), false),
+                            "unlink" => self.toast(tf("{} is no longer linked", &[&exe]), false),
                             _ => {}
                         }
                         if let Some(device) = &device {
