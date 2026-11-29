@@ -6,6 +6,29 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.10] - 2026-11-29
+
+### Fixed
+
+- **Studio follows profile switches made by the daemon**: every poll re-reads
+  the profile lists, and when the active profile changed (appwatch applied a
+  rule), the page is re-read from the device -- no more stale display until
+  Studio is restarted.
+- **The fallback profile works again from Studio**: the star ("make default")
+  on a profile now also writes the daemon's `appwatch.json` default with the
+  device's real serial, so leaving a linked app goes back to it.  Selectors
+  that match no connected device (e.g. the other receiver's pid) are logged
+  once in `daemon.log`.
+- Entries recorded by older builds no longer appear in the recent-apps list:
+  our own executables and system processes are dropped from `recent` when the
+  file is read.
+
+### Changed
+
+- **A profile's linked apps open in a dialog**: the profile row shows a single
+  button ("N apps linked" / "No app linked"); clicking it opens a window
+  listing the apps, each with a ✕ to unlink it (daemon-made links included).
+
 ## [1.7.9] - 2026-11-29
 
 ### Added
