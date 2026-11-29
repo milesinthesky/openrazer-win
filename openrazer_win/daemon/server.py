@@ -584,6 +584,7 @@ class DaemonService:
             raise RpcError(INVALID_PARAMS, str(error)) from error
         if self.keys is not None:
             self.keys.refresh_buttons()
+        self._keep_in_profile(device)
         return saved
 
     def rpc_macro_delete(self, serial: str, key: str) -> dict:
@@ -591,6 +592,7 @@ class DaemonService:
         deleted = self.macros.delete(device.serial, str(key))
         if self.keys is not None:
             self.keys.refresh_buttons()
+        self._keep_in_profile(device)
         return {'deleted': deleted}
 
     def rpc_macro_record_start(self, serial: str, key: str) -> dict:
@@ -625,6 +627,12 @@ class DaemonService:
             # A new profile never turns Snap Tap on, and has the pairs a first start has.
             settings = {'enabled': False, 'pairs': DEFAULT_PAIRS} if new else self.snaptap.status()
             state['snaptap'] = {'enabled': settings['enabled'], 'pairs': settings['pairs']}
+        from ..keys.service import is_mouse
+        info = getattr(device, 'info', None)
+        bindable = is_mouse(device) or bool(getattr(info, 'dedicated_macro_keys', False))
+        bindings = {} if new else self.macros.bindings(device.serial)
+        if bindable or bindings:
+            state['buttons'] = bindings
         return state
 
     def _keep_in_profile(self, device) -> None:
@@ -654,6 +662,27 @@ class DaemonService:
             logger.warning('the Snap Tap in profile %r was not applied: %s',
                            profile.get('name'), error)
 
+    def _apply_buttons(self, device, profile: dict) -> None:
+        """A profile carries its own button bindings; loading one sets them."""
+        if 'buttons' not in profile:
+            return
+        from ..keys import MacroError
+        serial = device.serial
+        wanted = profile.get('buttons') or {}
+        current = self.macros.bindings(serial)
+        for key in list(current):
+            if key not in wanted:
+                self.macros.delete(serial, key)
+        for key, action in wanted.items():
+            if current.get(key) != action:
+                try:
+                    self.macros.set(serial, key, action)
+                except (MacroError, ValueError) as error:
+                    logger.warning('the %s binding in profile %r was not applied: %s',
+                                   key, profile.get('name'), error)
+        if self.keys is not None:
+            self.keys.refresh_buttons()
+
     def rpc_profile_list(self, serial: str) -> list:
         return self.profiles.summaries(self._device(serial).serial)
 
@@ -681,6 +710,7 @@ class DaemonService:
                     else:
                         self.effects.stop_for(device)
                 self._apply_snaptap(device, profile)
+                self._apply_buttons(device, profile)
             except NotSupported as error:
                 raise RpcError(NOT_SUPPORTED, str(error)) from error
             except (DeviceError, RecipeError) as error:

@@ -6,6 +6,14 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Profiles carry button bindings**: a profile now records the device's macro-key
+  and side-button bindings; loading one applies them, and editing a button while a
+  profile is active writes it into that profile -- so a profile switched to by
+  `appwatch` brings its own buttons.  Profiles saved before this keep working and
+  leave the bindings alone.
+
 ## [1.7.1] - 2026-11-29
 
 ### Added

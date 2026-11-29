@@ -177,6 +177,39 @@ def test_a_change_made_during_a_switch_stays_out_of_the_profile_left(service, mo
     assert stored(service, serial, 'Blue')['zones']['backlight']['brightness'] == 10
 
 
+# -- button bindings go with the profile ----------------------------------------
+
+def test_a_button_binding_is_saved_into_the_active_profile(service):
+    mouse = by_pid(service, MOUSE)
+    service.rpc_profile_save(mouse.serial, 'Desktop')
+    service.rpc_macro_set(mouse.serial, 'MOUSE4', {'type': 'keys', 'sequence': 'ctrl+c'})
+    profile = stored(service, mouse.serial, 'Desktop')
+    assert profile['buttons']['MOUSE4']['type'] == 'keys'
+    service.rpc_macro_delete(mouse.serial, 'MOUSE4')
+    assert 'MOUSE4' not in stored(service, mouse.serial, 'Desktop')['buttons']
+
+
+def test_loading_a_profile_puts_back_its_button_bindings(service):
+    mouse = by_pid(service, MOUSE)
+    service.rpc_profile_save(mouse.serial, 'Gaming')
+    service.rpc_macro_set(mouse.serial, 'MOUSE4', {'type': 'keys', 'sequence': 'ctrl+c'})
+    service.rpc_profile_create(mouse.serial, 'Clean')     # starts from defaults
+    assert service.macros.bindings(mouse.serial) == {}
+    assert stored(service, mouse.serial, 'Clean')['buttons'] == {}
+    service.rpc_profile_load(mouse.serial, 'Gaming')
+    assert service.macros.bindings(mouse.serial)['MOUSE4']['type'] == 'keys'
+    service.rpc_profile_load(mouse.serial, 'Clean')
+    assert service.macros.bindings(mouse.serial) == {}
+
+
+def test_a_profile_from_before_buttons_still_loads_and_leaves_them_alone(service):
+    mouse = by_pid(service, MOUSE)
+    service.profiles.put(mouse.serial, 'Old', {'device': {}, 'zones': {}})
+    service.rpc_macro_set(mouse.serial, 'MOUSE4', {'type': 'button', 'button': 'middle'})
+    service.rpc_profile_load(mouse.serial, 'Old')
+    assert service.macros.bindings(mouse.serial)['MOUSE4']['button'] == 'middle'
+
+
 # -- switching profiles switches the device -----------------------------------
 
 @pytest.mark.parametrize('pid, method, first, second, read', [

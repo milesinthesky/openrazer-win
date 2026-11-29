@@ -13,9 +13,9 @@ that is currently applied; loading one writes it back and replays it through
 a reconnected device takes.  So profiles work for every device the port
 supports, not just the ones that forget things.
 
-A profile also carries the keyswitch mode, DPI and polling rate.  The one last
-saved or loaded is the device's *active* profile, and the daemon writes every
-later change into it.
+A profile also carries the keyswitch mode, DPI, polling rate and the bindings of
+its macro keys and side buttons.  The one last saved or loaded is the device's
+*active* profile, and the daemon writes every later change into it.
 """
 from __future__ import annotations
 
@@ -227,6 +227,8 @@ def _entry(name: str, state: dict) -> dict:
     held = {'device': state.get('device') or {}, 'zones': state.get('zones') or {}}
     if state.get('snaptap') is not None:
         held['snaptap'] = state['snaptap']
+    if 'buttons' in state:
+        held['buttons'] = state['buttons']
     # Through JSON: a copy that shares nothing with live state, in the shape it
     # will have once read back from the file.
     return {'name': name, 'saved': datetime.now().replace(microsecond=0).isoformat(),
