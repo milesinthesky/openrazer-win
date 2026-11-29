@@ -71,6 +71,8 @@ pub struct DeviceUi {
     apps: Vec<String>,
     /// The profile whose linked apps are listed in the dialog over the page.
     pub linked_list: Option<String>,
+    /// The ignored-apps dialog is open.
+    pub ignored_list: bool,
     /// When the sound page last asked the headset how it stands.
     pub audio_read: Option<std::time::Instant>,
     /// The onboard button being changed on the Buttons tab.
@@ -220,6 +222,54 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
     });
     link_app_dialog(app, ui);
     linked_apps_dialog(app, ui, snap);
+    ignored_apps_dialog(app, ui, snap);
+}
+
+/// The never-asked-about apps, in a dialog over the page, each with a cross
+/// to let it be listed and asked about again.
+fn ignored_apps_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    if !app.device_ui.ignored_list {
+        return;
+    }
+    let ignored: Vec<String> = snap.appwatch.get("ignored").and_then(|i| i.as_array())
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let mut close = false;
+    let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
+    let modal = egui::Modal::new(egui::Id::new("ignored-apps")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(420.0);
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.label(RichText::new(t("Ignored apps")).font(theme::bold(17.0)).color(TEXT));
+        widgets::help(ui, t("These are never listed or asked about. Remove one to see it again."));
+        if ignored.is_empty() {
+            ui.label(widgets::faint(t("None yet.")));
+        }
+        for exe in &ignored {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::icon(ui, icon::EYE_OFF, 14.0, TEXT_DIM);
+                ui.label(RichText::new(exe).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(IconButton::new(icon::CLOSE, t("Remove it from this list")).size(24.0)).clicked() {
+                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "unignore", profile: None, device: None });
+                    }
+                });
+            });
+            widgets::divider(ui);
+        }
+        ui.add_space(4.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add(Button::secondary(t("Close")).min_width(96.0)).clicked() {
+                close = true;
+            }
+        });
+    });
+    if modal.should_close() {
+        close = true;
+    }
+    if close {
+        app.device_ui.ignored_list = false;
+    }
 }
 
 /// The apps linked to one profile: Studio's own list plus the daemon's
@@ -763,6 +813,12 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 if widgets::toggle_row(ui, t("Ask about apps with no profile yet"), t("When an app that has no linked profile comes to the front, a window asks which profile it should use."), &mut ask) {
                     app.send(Command::AppwatchSetPrompt { on: ask });
                 }
+                widgets::divider(ui);
+                let ignored = snap.appwatch.get("ignored").and_then(|i| i.as_array()).map(|a| a.len()).unwrap_or(0);
+                let ignored_text = if ignored == 0 { t("No app ignored").to_string() } else { tf("{} apps ignored", &[&ignored.to_string()]) };
+                if ui.add(Button::ghost(&ignored_text).icon(icon::EYE_OFF).small()).clicked() {
+                    app.device_ui.ignored_list = true;
+                }
             });
             recent_apps(app, ui, &serial, snap, &profiles);
             widgets::panel(ui, t("Active profile"), |ui| {
@@ -815,30 +871,31 @@ fn recent_apps(app: &mut App, ui: &mut egui::Ui, serial: &str, snap: &Snapshot, 
                     }
                 });
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if profiles.is_empty() {
-                        ui.label(widgets::dim(t("No profiles on this device yet.")));
-                    } else {
-                        let id = egui::Id::new(("recent-pick", &exe));
-                        let mut current = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
-                        let shown = if current.is_empty() { t("Pick a profile…").to_string() } else { current.clone() };
-                        let width = (ui.available_width() - 280.0).clamp(150.0, 240.0);
-                        widgets::select(ui, id, shown, width, |ui| {
-                            for profile in profiles {
-                                let name = profile["name"].as_str().unwrap_or_default();
-                                if widgets::option(ui, current == name, name).clicked() {
-                                    current = name.to_string();
-                                }
+                // The picker gets its own line, the buttons the next one, so
+                // nothing overlaps in a narrow window.
+                if profiles.is_empty() {
+                    ui.label(widgets::dim(t("No profiles on this device yet.")));
+                } else {
+                    let id = egui::Id::new(("recent-pick", &exe));
+                    let mut current = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                    let shown = if current.is_empty() { t("Pick a profile…").to_string() } else { current.clone() };
+                    widgets::select(ui, id, shown, ui.available_width(), |ui| {
+                        for profile in profiles {
+                            let name = profile["name"].as_str().unwrap_or_default();
+                            if widgets::option(ui, current == name, name).clicked() {
+                                current = name.to_string();
                             }
-                        });
-                        ui.ctx().data_mut(|d| d.insert_temp(id, current.clone()));
-                        if !current.is_empty() {
-                            app.send(Command::AppwatchResolve { exe: exe.clone(), action: "assign", profile: Some(current), device: Some(serial.to_string()) });
-                            ui.ctx().data_mut(|d| d.insert_temp(id, String::new()));
                         }
+                    });
+                    ui.ctx().data_mut(|d| d.insert_temp(id, current.clone()));
+                    if !current.is_empty() {
+                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "assign", profile: Some(current), device: Some(serial.to_string()) });
+                        ui.ctx().data_mut(|d| d.insert_temp(id, String::new()));
                     }
+                }
+                ui.horizontal(|ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
                         if ui.add(Button::ghost(t("Never ask for this app")).small()).on_hover_text(t("Never list or ask about it again")).clicked() {
                             app.send(Command::AppwatchResolve { exe: exe.clone(), action: "never", profile: None, device: None });
                         }

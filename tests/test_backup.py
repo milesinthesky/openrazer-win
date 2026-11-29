@@ -176,7 +176,7 @@ def test_daemon_appwatch_prompt_rpc(tmp_path):
                                       now=time.monotonic, sleep=lambda _s: None,
                                       fullscreen=lambda: True, process_path=lambda: '')
         service.appwatch.tick()
-        time.sleep(0.1)
+        time.sleep(0.3)
         service.appwatch.tick()
         info = service.rpc_appwatch_pending()
         assert info['pending']['exe'] == 'game.exe'

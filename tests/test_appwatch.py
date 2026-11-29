@@ -99,7 +99,7 @@ class SequenceForeground:
 
 def make_watcher(tmp, rules, enabled=True, fail=False, foreground=None):
     path = os.path.join(tmp, 'appwatch.json')
-    cfg = AppWatchConfig({'enabled': enabled, 'debounce_s': 1.5, 'rules': rules,
+    cfg = AppWatchConfig({'enabled': enabled, 'debounce_s': 2.5, 'rules': rules,
                           'default_profiles': {'00c3': 'Bureau'}})
     cfg.save(path)
     clock = FakeClock()
@@ -134,7 +134,7 @@ class WatcherTest(unittest.TestCase):
         clock.advance(1.0)
         watcher.tick()
         self.assertEqual(service.applied, [])
-        clock.advance(0.6)
+        clock.advance(1.6)
         watcher.tick()
         self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'FPS')])
 
@@ -149,7 +149,7 @@ class WatcherTest(unittest.TestCase):
         clock.advance(1.0)
         watcher.tick()
         self.assertEqual(service.applied, [])
-        clock.advance(1.6)
+        clock.advance(2.6)
         watcher.tick()
         self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'PA')])
 
@@ -386,6 +386,47 @@ class PromptTest(unittest.TestCase):
         self.assertEqual(AppWatchConfig.load(path).rules, [])
         # Unlinking again is a no-op.
         self.assertEqual(watcher.resolve('game.exe', 'unlink', device='UNKNOWN_153200C3_0000')['removed'], 0)
+
+    def test_dismiss_keeps_the_recent_entry_but_does_not_reask(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        self.assertEqual(watcher.pending()['exe'], 'game.exe')
+        watcher.resolve('game.exe', 'dismiss')
+        self.assertIsNone(watcher.pending())
+        # Still in the list, so it can be linked later...
+        self.assertEqual([e['exe'] for e in AppWatchConfig.load(path).recent], ['game.exe'])
+        # ...but not asked about again this session.
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+
+    def test_pending_cleared_when_the_app_leaves_the_front(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        self.assertIsNotNone(watcher.pending())
+        watcher._foreground = SequenceForeground(['explorer.exe'] * 3)
+        tick_n(watcher, clock, 2)
+        self.assertIsNone(watcher.pending())
+        # The app stays in the recent list.
+        self.assertEqual([e['exe'] for e in AppWatchConfig.load(path).recent], ['game.exe'])
+
+    def test_unignore_removes_from_ignored_and_session_skip(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        watcher.resolve('game.exe', 'never')
+        self.assertIn('game.exe', AppWatchConfig.load(path).ignored)
+        self.assertIn('game.exe', watcher._session_skip)
+        watcher.resolve('game.exe', 'unignore')
+        self.assertNotIn('game.exe', AppWatchConfig.load(path).ignored)
+        self.assertNotIn('game.exe', watcher._session_skip)
+
+    def test_old_default_timings_are_remapped(self):
+        cfg = AppWatchConfig({'poll_interval_s': 1.0, 'debounce_s': 1.5})
+        self.assertEqual(cfg.poll_interval_s, 0.5)
+        self.assertEqual(cfg.debounce_s, 0.8)
+        cfg = AppWatchConfig({})
+        self.assertEqual((cfg.poll_interval_s, cfg.debounce_s), (0.5, 0.8))
+        cfg = AppWatchConfig({'poll_interval_s': 3.0, 'debounce_s': 4.0})
+        self.assertEqual((cfg.poll_interval_s, cfg.debounce_s), (3.0, 4.0))
 
     def test_set_enabled_persists(self):
         watcher, _, _, path = make_prompt_watcher(self.tmp.name)

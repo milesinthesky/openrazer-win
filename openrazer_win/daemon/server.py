@@ -867,12 +867,13 @@ class DaemonService:
         watcher = self.appwatch
         if watcher is None:
             return {'pending': None, 'prompt_unknown': True, 'enabled': False,
-                    'recent': [], 'rules': []}
+                    'recent': [], 'rules': [], 'ignored': []}
         return {'pending': watcher.pending(),
                 'prompt_unknown': watcher.config.prompt_unknown,
                 'enabled': watcher.config.enabled,
                 'recent': list(watcher.config.recent),
-                'rules': [dict(r) for r in watcher.config.rules]}
+                'rules': [dict(r) for r in watcher.config.rules],
+                'ignored': list(watcher.config.ignored)}
 
     def rpc_appwatch_resolve(self, exe: str, action: str, profile: Optional[str] = None,
                              device: Optional[str] = None, seq: Optional[int] = None) -> dict:

@@ -624,7 +624,9 @@ impl App {
             });
         });
         if modal.should_close() && answer.is_none() {
-            answer = Some(("ignore", None, None));
+            // Closing the window only dismisses the prompt; the app stays in
+            // the recent list so it can still be linked from there.
+            answer = Some(("dismiss", None, None));
         }
         if let Some((action, profile, device)) = answer {
             self.send(Command::AppwatchResolve { exe, action, profile, device });

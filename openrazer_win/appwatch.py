@@ -22,8 +22,12 @@ from .core.persistence import default_config_dir
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_POLL_S = 1.0
-DEFAULT_DEBOUNCE_S = 1.5
+#: Defaults since v1.7.11: faster switching.  Files written by older builds
+#: hold the old defaults (1.0 / 1.5); those two values are remapped on load.
+DEFAULT_POLL_S = 0.5
+DEFAULT_DEBOUNCE_S = 0.8
+_OLD_DEFAULT_POLL_S = 1.0
+_OLD_DEFAULT_DEBOUNCE_S = 1.5
 
 #: Foreground exes that are never worth asking about (v1.7.6): Windows
 #: shell and service processes, and the like.
@@ -72,8 +76,12 @@ class AppWatchConfig:
     def __init__(self, data: Optional[dict] = None):
         data = data if isinstance(data, dict) else {}
         self.enabled = bool(data.get('enabled', False))
-        self.poll_interval_s = float(data.get('poll_interval_s', DEFAULT_POLL_S))
-        self.debounce_s = float(data.get('debounce_s', DEFAULT_DEBOUNCE_S))
+        poll = data.get('poll_interval_s', DEFAULT_POLL_S)
+        self.poll_interval_s = (DEFAULT_POLL_S if poll == _OLD_DEFAULT_POLL_S
+                                else max(0.1, float(poll)))
+        debounce = data.get('debounce_s', DEFAULT_DEBOUNCE_S)
+        self.debounce_s = (DEFAULT_DEBOUNCE_S if debounce == _OLD_DEFAULT_DEBOUNCE_S
+                            else max(0.2, float(debounce)))
         self.default_profiles: dict = dict(data.get('default_profiles') or {})
         self.rules: list = [dict(r) for r in (data.get('rules') or []) if isinstance(r, dict)]
         #: Ask (once per app, via Studio) which profile an unknown app should use.
@@ -388,6 +396,16 @@ class AppWatcher:
             self._cfg.drop_recent(key)
             self._cfg.save(self._path)
             return {'ignored_once': key}
+        if action == 'dismiss':
+            # Closing the prompt window: no re-ask this session, but the app
+            # stays in the recent list so it can still be linked later.
+            self._session_skip.add(key)
+            return {'dismissed': key}
+        if action == 'unignore':
+            self._cfg.unignore(key)
+            self._session_skip.discard(key)
+            self._cfg.save(self._path)
+            return {'unignored': key}
         raise ValueError('unknown action {0!r}'.format(action))
 
     def set_prompt(self, enabled: bool) -> dict:
@@ -435,6 +453,11 @@ class AppWatcher:
         if exe != self._last_exe:
             self._last_exe = exe
             self._last_change = now
+            # The app the prompt was about left the front: close the prompt,
+            # but keep it in the recent list so it can still be linked.
+            with self._pending_lock:
+                if self._pending is not None and self._pending.get('exe') != normalize_exe(exe):
+                    self._pending = None
             return
         if now - self._last_change < cfg.debounce_s:
             return
