@@ -6,6 +6,26 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.7] - 2026-11-29
+
+### Added
+
+- **Recently launched apps, not linked yet, are listed on the Profiles tab**:
+  the daemon keeps the last 20 unknown foreground apps in `appwatch.json`
+  (`recent`, most recent last); Studio lists them under *Switching by app*,
+  and each row picks the profile the app should use (the link is written to
+  the daemon's rules and applied at once) or forgets the entry.  CLI:
+  `appwatch forget EXE`; `appwatch status` lists them too.
+- **Daemon-side switching can be turned on from Studio**: a *Let the daemon
+  switch profiles too* toggle on each device's Profiles tab
+  (`appwatch.set_enabled`), so links and the prompt work with Studio closed.
+  The daemon must be restarted after an upgrade for the new RPCs to answer.
+
+### Changed
+
+- The unknown-app prompt now also records the app in the recent list, so it
+  can be linked later from the Profiles tab even when the window was dismissed.
+
 ## [1.7.6] - 2026-11-29
 
 ### Added
