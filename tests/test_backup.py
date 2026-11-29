@@ -198,6 +198,10 @@ def test_daemon_appwatch_prompt_rpc(tmp_path):
         assert AppWatchConfig.load(path).enabled is False
         with pytest.raises(RpcError):
             service.rpc_appwatch_set_enabled('yes')
+        service.rpc_appwatch_set_default('Bureau', serial)
+        assert AppWatchConfig.load(path).default_profiles[serial] == 'Bureau'
+        service.rpc_appwatch_set_default(None, serial)
+        assert serial not in AppWatchConfig.load(path).default_profiles
     finally:
         service.stop()
 

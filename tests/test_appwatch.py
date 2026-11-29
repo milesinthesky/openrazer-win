@@ -483,6 +483,38 @@ class GameDetectionTest(unittest.TestCase):
         self.assertIsNone(watcher.pending())
         self.assertEqual(watcher.config.recent, [])
 
+    def test_recent_load_drops_own_and_system_exes(self):
+        cfg = AppWatchConfig({'recent': [
+            {'exe': 'openrazer-studio.exe', 'seen': '2026-11-29T21:34:14+00:00'},
+            {'exe': 'explorer.exe', 'seen': 'x'},
+            {'exe': 'game.exe', 'seen': 'y'}]})
+        self.assertEqual([e['exe'] for e in cfg.recent], ['game.exe'])
+
+    def test_set_default_sets_and_clears_and_applies(self):
+        watcher, service, clock, path = make_prompt_watcher(
+            self.tmp.name,
+            rules=[{'exe': 'game.exe', 'profile': 'Games', 'device': 'UNKNOWN_153200C3_0000'}],
+            foreground=SequenceForeground(['game.exe'] * 3 + ['explorer.exe'] * 3))
+        watcher.set_default('Bureau', 'UNKNOWN_153200C3_0000')
+        self.assertEqual(AppWatchConfig.load(path).default_profiles['UNKNOWN_153200C3_0000'], 'Bureau')
+        for _ in range(3):
+            watcher.tick()
+            clock.advance(2.0)
+        for _ in range(3):
+            watcher.tick()
+            clock.advance(2.0)
+        self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'Games'),
+                                           ('UNKNOWN_153200C3_0000', 'Bureau')])
+        watcher.set_default(None, 'UNKNOWN_153200C3_0000')
+        self.assertNotIn('UNKNOWN_153200C3_0000', AppWatchConfig.load(path).default_profiles)
+
+    def test_unmatched_selector_warns_once(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, rules=[{'exe': 'game.exe', 'profile': 'FPS', 'device': 'ffff'}])
+        tick_n(watcher, clock, 3)
+        self.assertIn('ffff', watcher._warned)
+        self.assertNotIn('00c3', watcher._warned)   # matches the fake device's pid
+
     def test_pid_hex_selector_matches_rules_and_defaults(self):
         # A rule made with `appwatch add game.exe FPS -d 00c3` must match the
         # device whose product id is 1532:00c3, whatever its serial says.

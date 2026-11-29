@@ -182,6 +182,8 @@ pub enum Command {
     AppwatchSetPrompt { on: bool },
     /// Turn the daemon-side appwatch itself on or off.
     AppwatchSetEnabled { on: bool },
+    /// Set (or clear, with `None`) the daemon's fallback profile for a device.
+    AppwatchSetDefault { profile: Option<String>, device: String },
 }
 
 /// What to re-read after a call succeeds.
@@ -332,6 +334,31 @@ impl Worker {
         self.poll_batteries();
         self.poll_onboard_profiles();
         self.poll_macros();
+        self.poll_profiles();
+    }
+
+    /// The daemon may have switched a profile itself (appwatch): re-read the
+    /// profile lists every poll, and when the active one changed, re-read the
+    /// page from the device so the UI shows what is actually in force.
+    fn poll_profiles(&mut self) {
+        let serials: Vec<String> = {
+            let shared = self.shared.lock().unwrap();
+            shared.devices.iter().map(|d| d.serial.clone()).collect()
+        };
+        for serial in serials {
+            let Ok(list) = self.with(|c| c.call("profile.list", json!({ "serial": serial }))) else { continue };
+            let rows = list.as_array().cloned().unwrap_or_default();
+            let active_of = |rows: &[Value]| rows.iter().find(|p| p["active"] == true).and_then(|p| p["name"].as_str().map(str::to_string));
+            let new_active = active_of(&rows);
+            let old_active = {
+                let shared = self.shared.lock().unwrap();
+                shared.details.get(&serial).and_then(|d| active_of(&d.profiles))
+            };
+            self.update(&serial, |d| d.profiles = rows);
+            if new_active != old_active {
+                self.after_switch(&serial);
+            }
+        }
     }
 
     /// The daemon may have switched a profile itself (appwatch): re-read the
@@ -803,6 +830,15 @@ impl Worker {
                         }
                     }
                     Err(error) => self.toast(error.to_string(), true),
+                }
+                if let Ok(value) = self.with(|c| c.call("appwatch.pending", json!({}))) {
+                    self.shared.lock().unwrap().appwatch = value;
+                }
+            }
+            Command::AppwatchSetDefault { profile, device } => {
+                let result = self.with(|c| c.call("appwatch.set_default", json!({ "profile": &profile, "device": device })));
+                if let Err(error) = &result {
+                    self.toast(error.to_string(), true);
                 }
                 if let Ok(value) = self.with(|c| c.call("appwatch.pending", json!({}))) {
                     self.shared.lock().unwrap().appwatch = value;

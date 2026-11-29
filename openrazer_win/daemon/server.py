@@ -897,6 +897,12 @@ class DaemonService:
             raise RpcError(INVALID_PARAMS, 'enabled must be a boolean')
         return self.appwatch.set_enabled(enabled)
 
+    def rpc_appwatch_set_default(self, profile: Optional[str] = None,
+                                 device: Optional[str] = None) -> dict:
+        if self.appwatch is None:
+            raise RpcError(INVALID_PARAMS, 'appwatch is not running')
+        return self.appwatch.set_default(profile, device)
+
 
 class RpcHandler(socketserver.StreamRequestHandler):
     """One client connection: authenticate once, then serve requests."""
@@ -1003,6 +1009,7 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'appwatch.resolve': service.rpc_appwatch_resolve,
             'appwatch.set_prompt': service.rpc_appwatch_set_prompt,
             'appwatch.set_enabled': service.rpc_appwatch_set_enabled,
+            'appwatch.set_default': service.rpc_appwatch_set_default,
             'devices.list': service.rpc_list_devices,
             'devices.unsupported': service.rpc_unsupported,
             'device.capabilities': service.rpc_capabilities,

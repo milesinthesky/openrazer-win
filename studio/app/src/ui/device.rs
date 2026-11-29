@@ -69,6 +69,8 @@ pub struct DeviceUi {
     pub linking: Option<String>,
     pub app_name: String,
     apps: Vec<String>,
+    /// The profile whose linked apps are listed in the dialog over the page.
+    pub linked_list: Option<String>,
     /// When the sound page last asked the headset how it stands.
     pub audio_read: Option<std::time::Instant>,
     /// The onboard button being changed on the Buttons tab.
@@ -217,6 +219,82 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         Tab::Lighting => {}
     });
     link_app_dialog(app, ui);
+    linked_apps_dialog(app, ui, snap);
+}
+
+/// The apps linked to one profile: Studio's own list plus the daemon's
+/// appwatch.json rules for this device. Each entry is (exe, from_daemon).
+fn linked_apps(serial: &str, device_name: &str, pid: u16, profile: &str, app: &App, snap: &Snapshot) -> Vec<(String, bool)> {
+    let mut linked: Vec<(String, bool)> = app.settings.app_rules.iter()
+        .filter(|r| r.serial == serial && r.profile == profile)
+        .map(|r| (r.exe.clone(), false)).collect();
+    let serial_l = serial.to_lowercase();
+    let name_l = device_name.to_lowercase();
+    let pid_l = format!("{pid:04x}");
+    if let Some(rules) = snap.appwatch.get("rules").and_then(|r| r.as_array()) {
+        for rule in rules {
+            if rule["profile"].as_str().unwrap_or("") != profile { continue; }
+            let dev = rule["device"].as_str().unwrap_or("").to_lowercase();
+            if !dev.is_empty() && !serial_l.contains(&dev) && !name_l.contains(&dev) && dev != pid_l { continue; }
+            if let Some(exe) = rule["exe"].as_str() {
+                if !linked.iter().any(|(e, _)| e == exe) {
+                    linked.push((exe.to_string(), true));
+                }
+            }
+        }
+    }
+    linked
+}
+
+/// The linked apps of one profile, in a dialog over the page, each with a
+/// cross to unlink it.
+fn linked_apps_dialog(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
+    let Some(profile) = app.device_ui.linked_list.clone() else { return };
+    let Some(serial) = app.selected.clone() else { return };
+    let (device_name, pid) = snap.devices.iter().find(|d| d.serial == serial)
+        .map(|d| (d.name.clone(), d.pid)).unwrap_or_default();
+    let linked = linked_apps(&serial, &device_name, pid, &profile, app, snap);
+    let mut close = false;
+    let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
+    let modal = egui::Modal::new(egui::Id::new("linked-apps")).frame(frame).show(ui.ctx(), |ui| {
+        ui.set_width(440.0);
+        ui.spacing_mut().item_spacing.y = 10.0;
+        ui.label(RichText::new(tf("Apps linked to “{}”", &[&profile])).font(theme::bold(17.0)).color(TEXT));
+        widgets::help(ui, t("This profile is applied whenever one of these is in front."));
+        if linked.is_empty() {
+            ui.label(widgets::faint(t("None yet.")));
+        }
+        for (exe, from_daemon) in &linked {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::icon(ui, icon::APP, 14.0, TEXT_DIM);
+                ui.label(RichText::new(exe).color(TEXT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(IconButton::new(icon::CLOSE, t("Unlink")).size(24.0)).clicked() {
+                        if *from_daemon {
+                            app.send(Command::AppwatchResolve { exe: exe.clone(), action: "unlink", profile: None, device: Some(serial.clone()) });
+                        } else {
+                            app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == profile && &r.exe == exe));
+                            app.save_settings();
+                        }
+                    }
+                });
+            });
+            widgets::divider(ui);
+        }
+        ui.add_space(4.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add(Button::secondary(t("Close")).min_width(96.0)).clicked() {
+                close = true;
+            }
+        });
+    });
+    if modal.should_close() {
+        close = true;
+    }
+    if close {
+        app.device_ui.linked_list = None;
+    }
 }
 
 /// The device's picture, name and state, and the profile picker on the right.
@@ -813,8 +891,12 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
                 if ui.add(IconButton::new(star, hint).on(is_default).size(32.0)).clicked() {
                     if is_default {
                         app.settings.default_profiles.remove(serial);
+                        app.send(Command::AppwatchSetDefault { profile: None, device: serial.to_string() });
                     } else {
                         app.settings.default_profiles.insert(serial.to_string(), name.clone());
+                        // The daemon's own fallback too, with the real serial,
+                        // so leaving a linked app goes back to it as well.
+                        app.send(Command::AppwatchSetDefault { profile: Some(name.clone()), device: serial.to_string() });
                     }
                     app.save_settings();
                 }
@@ -836,46 +918,15 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
         if app.device_ui.duplicating.as_ref().is_some_and(|(s, p)| s == serial && *p == name) {
             duplicate_row(app, ui, serial, &name, profiles);
         }
-        // The apps that switch to it.
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            // Links from Studio's own list, and from the daemon's appwatch.json
-            // (made by the unknown-app prompt or the list above).
-            let mut linked: Vec<(String, bool)> = app.settings.app_rules.iter()
-                .filter(|r| r.serial == serial && r.profile == name)
-                .map(|r| (r.exe.clone(), false)).collect();
-            let serial_l = serial.to_lowercase();
-            let name_l = device_name.to_lowercase();
-            let pid_l = format!("{pid:04x}");
-            if let Some(rules) = snap.appwatch.get("rules").and_then(|r| r.as_array()) {
-                for rule in rules {
-                    if rule["profile"].as_str().unwrap_or("") != name { continue; }
-                    let dev = rule["device"].as_str().unwrap_or("").to_lowercase();
-                    if !dev.is_empty() && !serial_l.contains(&dev) && !name_l.contains(&dev) && dev != pid_l { continue; }
-                    if let Some(exe) = rule["exe"].as_str() {
-                        if !linked.iter().any(|(e, _)| e == exe) {
-                            linked.push((exe.to_string(), true));
-                        }
-                    }
-                }
-            }
-            ui.label(widgets::faint(if linked.is_empty() { t("No app linked") } else { t("Linked apps:") }));
-            for (exe, from_daemon) in &linked {
-                Frame::new().fill(theme::WELL).stroke(Stroke::new(1.0_f32, BORDER)).corner_radius(CornerRadius::same(4)).inner_margin(Margin { left: 8, right: 2, top: 1, bottom: 1 }).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        widgets::icon(ui, icon::APP, 11.0, TEXT_DIM);
-                        ui.label(RichText::new(exe).size(12.5).color(TEXT));
-                        if ui.add(IconButton::new(icon::CLOSE, t("Unlink")).size(20.0)).clicked() {
-                            if *from_daemon {
-                                app.send(Command::AppwatchResolve { exe: exe.clone(), action: "unlink", profile: None, device: Some(serial.to_string()) });
-                            } else {
-                                app.settings.app_rules.retain(|r| !(r.serial == serial && r.profile == name && &r.exe == exe));
-                                app.save_settings();
-                            }
-                        }
-                    });
-                });
+        // The apps that switch to it: one button opens the list, where each
+        // has a cross to unlink it.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let linked = linked_apps(serial, device_name, pid, &name, app, snap);
+            let count = linked.len().to_string();
+            let text = if linked.is_empty() { t("No app linked").to_string() } else { tf("{} apps linked", &[&count]) };
+            if ui.add(Button::ghost(&text).icon(icon::APP).small()).clicked() {
+                app.device_ui.linked_list = Some(name.clone());
             }
             if ui.add(Button::ghost(t("Link an app")).icon(icon::LINK).small()).clicked() {
                 app.device_ui.linking = Some(name.clone());

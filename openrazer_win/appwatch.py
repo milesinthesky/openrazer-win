@@ -82,8 +82,12 @@ class AppWatchConfig:
         self.ignored: list = [normalize_exe(e) for e in (data.get('ignored') or []) if normalize_exe(e)]
         #: Apps seen in front lately that no rule links yet (v1.7.7):
         #: ``[{'exe': ..., 'seen': <iso time>}, ...]``, most recent last.
+        #: Our own and system exes are dropped here too, so entries recorded
+        #: by an older build disappear (v1.7.10).
         self.recent: list = [dict(r) for r in (data.get('recent') or [])
-                            if isinstance(r, dict) and normalize_exe(r.get('exe'))]
+                            if isinstance(r, dict) and normalize_exe(r.get('exe'))
+                            and normalize_exe(r.get('exe')) not in NEVER_PROMPT
+                            and normalize_exe(r.get('exe')) not in OWN_EXES]
 
     @classmethod
     def load(cls, path: str) -> 'AppWatchConfig':
@@ -213,6 +217,8 @@ class AppWatcher:
         #: Exes skipped for this session only: already asked about, or
         #: answered "ignore this time" (v1.7.9).
         self._session_skip: set = set()
+        #: Selectors already warned about (v1.7.10).
+        self._warned: set = set()
 
     @property
     def config(self) -> AppWatchConfig:
@@ -394,6 +400,31 @@ class AppWatcher:
         self._cfg.save(self._path)
         return {'enabled': self._cfg.enabled}
 
+    def set_default(self, profile: Optional[str], device: Optional[str] = None) -> dict:
+        """Set (or with None, clear) the fallback profile for a device selector."""
+        selector = str(device or '')
+        if profile:
+            self._cfg.default_profiles[selector] = str(profile)
+        else:
+            self._cfg.default_profiles.pop(selector, None)
+        self._cfg.save(self._path)
+        return {'default_profiles': dict(self._cfg.default_profiles)}
+
+    def _warn_unmatched_selectors(self) -> None:
+        """Log once per session when a rule/default selector matches no device."""
+        devices = self._devices()
+        selectors = {str(r.get('device') or '') for r in self._cfg.rules}
+        selectors.update(self._cfg.default_profiles.keys())
+        for selector in selectors:
+            if not selector or selector in self._warned:
+                continue
+            if not any(self._cfg.device_matches(selector, serial, name, pid)
+                       for serial, name, pid in devices):
+                self._warned.add(selector)
+                logger.warning('appwatch: selector %r matches no connected device '
+                               '(use the serial, the name, the pid hex, or leave it empty)',
+                               selector)
+
     def tick(self) -> None:
         self._reload_if_changed()
         cfg = self._cfg
@@ -409,6 +440,7 @@ class AppWatcher:
             return
         self._note_recent(exe)
         self._maybe_prompt(exe)
+        self._warn_unmatched_selectors()
         for serial, name, pid in self._devices():
             rule = cfg.rule_for(exe, serial, name, pid)
             if rule is not None:
