@@ -6,6 +6,26 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.6] - 2026-11-29
+
+### Added
+
+- **One-file backup of everything** (`openrazer-win backup export FILE` /
+  `backup import FILE`, and the *Backup* panel in Studio's Settings): profiles,
+  app links, daemon settings, saved lighting, key bindings, Snap Tap and
+  integrations are written to a single JSON file and read back from it.
+  Importing first keeps what is there now as `backup-before-import.json` in
+  the data folder, so a wrong import can be undone.  With the daemon running,
+  the import goes through it and its in-memory copies are reloaded.
+- **A window asks which profile an unknown app should use**: the first time an
+  app with no linked profile comes to the front, Studio pops up (bringing the
+  window forward when it sits in the tray) and offers to link the app to any
+  profile, ignore it this time, or never ask again.  The choice is written to
+  the daemon's `appwatch.json`, so the link also works with Studio closed.
+  System processes are never asked about.  CLI: `appwatch prompt on|off`,
+  `appwatch ignore EXE` / `unignore EXE`; toggle on each device's Profiles tab.
+  Tests: `tests/test_backup.py`, new cases in `tests/test_appwatch.py`.
+
 ## [1.7.5] - 2026-11-29
 
 ### Fixed
