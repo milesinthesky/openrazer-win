@@ -361,6 +361,71 @@ class PromptTest(unittest.TestCase):
         self.assertFalse(AppWatchConfig.load(path).prompt_unknown)
         tick_n(watcher, FakeClock(), 0)
 
+    def test_set_enabled_persists(self):
+        watcher, _, _, path = make_prompt_watcher(self.tmp.name)
+        self.assertEqual(watcher.set_enabled(False), {'enabled': False})
+        self.assertFalse(AppWatchConfig.load(path).enabled)
+
+
+class RecentTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unknown_exe_is_recorded_and_persisted(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 3)
+        recent = AppWatchConfig.load(path).recent
+        self.assertEqual([e['exe'] for e in recent], ['game.exe'])
+        self.assertTrue(recent[0]['seen'])
+        # Seen again: still one entry.
+        tick_n(watcher, clock, 3)
+        self.assertEqual(len(AppWatchConfig.load(path).recent), 1)
+
+    def test_known_system_and_ignored_exes_are_not_recorded(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, rules=[{'exe': 'game.exe', 'profile': 'FPS'}],
+            foreground=SequenceForeground(['game.exe', 'explorer.exe', 'dwm.exe']))
+        for _ in range(6):
+            watcher.tick()
+            clock.advance(2.0)
+        self.assertEqual(watcher.config.recent, [])
+        watcher2, _, clock2, _ = make_prompt_watcher(
+            self.tmp.name, extra={'ignored': ['other.exe']},
+            foreground=SequenceForeground(['other.exe'] * 4))
+        tick_n(watcher2, clock2, 3)
+        self.assertEqual(watcher2.config.recent, [])
+
+    def test_recent_is_capped_and_oldest_dropped(self):
+        watcher, _, _, _ = make_prompt_watcher(self.tmp.name)
+        for i in range(25):
+            watcher._note_recent('app{0:02d}.exe'.format(i))
+        self.assertEqual(len(watcher.config.recent), 20)
+        self.assertEqual(watcher.config.recent[0]['exe'], 'app05.exe')
+        self.assertEqual(watcher.config.recent[-1]['exe'], 'app24.exe')
+
+    def test_prompt_off_still_records_recent(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, extra={'prompt_unknown': False})
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+        self.assertEqual([e['exe'] for e in watcher.config.recent], ['game.exe'])
+
+    def test_assign_and_forget_drop_recent(self):
+        watcher, service, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        self.assertEqual([e['exe'] for e in watcher.config.recent], ['game.exe'])
+        watcher.resolve('game.exe', 'assign', profile='FPS', device='UNKNOWN_153200C3_0000')
+        self.assertEqual(AppWatchConfig.load(path).recent, [])
+        tick_n(watcher, clock, 2)  # known now, not re-recorded
+        self.assertEqual(watcher.config.recent, [])
+        watcher._note_recent('other.exe')
+        watcher._cfg.save(path)
+        watcher.resolve('other.exe', 'forget')
+        self.assertEqual(AppWatchConfig.load(path).recent, [])
+
 
 if __name__ == '__main__':
     unittest.main()

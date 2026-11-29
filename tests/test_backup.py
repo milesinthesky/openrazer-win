@@ -180,9 +180,12 @@ def test_daemon_appwatch_prompt_rpc(tmp_path):
         info = service.rpc_appwatch_pending()
         assert info['pending']['exe'] == 'game.exe'
         assert info['prompt_unknown'] is True
+        assert [e['exe'] for e in info['recent']] == ['game.exe']
         service.rpc_profile_save(serial, 'Gaming')
         service.rpc_appwatch_resolve('game.exe', 'assign', profile='Gaming', device=serial)
-        assert service.rpc_appwatch_pending()['pending'] is None
+        after = service.rpc_appwatch_pending()
+        assert after['pending'] is None
+        assert after['recent'] == []
         assert AppWatchConfig.load(path).rule_for('game.exe', serial, '')['profile'] == 'Gaming'
         with pytest.raises(RpcError):
             service.rpc_appwatch_resolve('game.exe', 'nope')
@@ -190,6 +193,10 @@ def test_daemon_appwatch_prompt_rpc(tmp_path):
             service.rpc_appwatch_set_prompt('yes')
         assert service.rpc_appwatch_set_prompt(False) == {'prompt_unknown': False}
         assert AppWatchConfig.load(path).prompt_unknown is False
+        assert service.rpc_appwatch_set_enabled(False) == {'enabled': False}
+        assert AppWatchConfig.load(path).enabled is False
+        with pytest.raises(RpcError):
+            service.rpc_appwatch_set_enabled('yes')
     finally:
         service.stop()
 

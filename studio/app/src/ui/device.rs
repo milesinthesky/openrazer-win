@@ -676,11 +676,17 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     app.save_settings();
                 }
                 widgets::divider(ui);
+                let mut daemon_on = snap.appwatch.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+                if widgets::toggle_row(ui, t("Let the daemon switch profiles too"), t("The daemon watches the frontmost app itself, so linked profiles apply even with Studio closed."), &mut daemon_on) {
+                    app.send(Command::AppwatchSetEnabled { on: daemon_on });
+                }
+                widgets::divider(ui);
                 let mut ask = snap.appwatch.get("prompt_unknown").and_then(|v| v.as_bool()).unwrap_or(true);
                 if widgets::toggle_row(ui, t("Ask about apps with no profile yet"), t("When an app that has no linked profile comes to the front, a window asks which profile it should use."), &mut ask) {
                     app.send(Command::AppwatchSetPrompt { on: ask });
                 }
             });
+            recent_apps(app, ui, &serial, snap, &profiles);
             widgets::panel(ui, t("Active profile"), |ui| {
                 let mut on = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
                 if widgets::toggle_row(ui, t("Keep the active profile up to date"), t("On: every change is written into the active profile as you make it. Off: changes stay on the device; use the save button on a profile to record them."), &mut on) {
@@ -705,6 +711,53 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                 }
             },
         );
+    });
+}
+
+/// Apps seen in front lately that no profile is linked to yet (v1.7.7):
+/// each row picks the profile it should use, or is forgotten.
+fn recent_apps(app: &mut App, ui: &mut egui::Ui, serial: &str, snap: &Snapshot, profiles: &[serde_json::Value]) {
+    widgets::panel(ui, t("Apps seen lately, not linked yet"), |ui| {
+        widgets::help(ui, t("When an app with no linked profile comes to the front, it lands here: pick the profile it should use."));
+        let recent = snap.appwatch.get("recent").and_then(|r| r.as_array()).cloned().unwrap_or_default();
+        if recent.is_empty() {
+            ui.label(widgets::faint(t("None yet.")));
+            return;
+        }
+        for entry in recent.iter().rev() {
+            let exe = entry["exe"].as_str().unwrap_or_default().to_string();
+            let seen = entry["seen"].as_str().unwrap_or_default().to_string();
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::icon(ui, icon::GAME, 14.0, TEXT_DIM);
+                ui.label(RichText::new(&exe).color(TEXT));
+                if !seen.is_empty() {
+                    ui.label(widgets::dim(&seen));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add(Button::ghost(t("Forget")).small().on_hover_text(t("Remove it from this list"))).clicked() {
+                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "forget", profile: None, device: None });
+                    }
+                    let id = egui::Id::new(("recent-pick", &exe));
+                    let mut current = ui.ctx().data(|d| d.get_temp::<String>(id)).unwrap_or_default();
+                    let shown = if current.is_empty() { t("Pick a profile…").to_string() } else { current.clone() };
+                    widgets::select(ui, id, shown, 150.0, |ui| {
+                        for profile in profiles {
+                            let name = profile["name"].as_str().unwrap_or_default();
+                            if widgets::option(ui, current == name, name).clicked() {
+                                current = name.to_string();
+                            }
+                        }
+                    });
+                    ui.ctx().data_mut(|d| d.insert_temp(id, current.clone()));
+                    if !current.is_empty() {
+                        app.send(Command::AppwatchResolve { exe: exe.clone(), action: "assign", profile: Some(current), device: Some(serial.to_string()) });
+                        ui.ctx().data_mut(|d| d.insert_temp(id, String::new()));
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
     });
 }
 

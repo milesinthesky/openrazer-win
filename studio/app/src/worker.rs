@@ -180,6 +180,8 @@ pub enum Command {
     AppwatchResolve { exe: String, action: &'static str, profile: Option<String>, device: Option<String> },
     /// Turn the unknown-app prompt on or off.
     AppwatchSetPrompt { on: bool },
+    /// Turn the daemon-side appwatch itself on or off.
+    AppwatchSetEnabled { on: bool },
 }
 
 /// What to re-read after a call succeeds.
@@ -786,6 +788,20 @@ impl Worker {
                 let result = self.with(|c| c.call("appwatch.set_prompt", json!({ "enabled": on })));
                 if let Err(error) = &result {
                     self.toast(error.to_string(), true);
+                }
+                if let Ok(value) = self.with(|c| c.call("appwatch.pending", json!({}))) {
+                    self.shared.lock().unwrap().appwatch = value;
+                }
+            }
+            Command::AppwatchSetEnabled { on } => {
+                let result = self.with(|c| c.call("appwatch.set_enabled", json!({ "enabled": on })));
+                match &result {
+                    Ok(_) => {
+                        if on {
+                            self.toast(t("The daemon now watches apps itself"), false);
+                        }
+                    }
+                    Err(error) => self.toast(error.to_string(), true),
                 }
                 if let Ok(value) = self.with(|c| c.call("appwatch.pending", json!({}))) {
                     self.shared.lock().unwrap().appwatch = value;

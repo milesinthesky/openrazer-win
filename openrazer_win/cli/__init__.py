@@ -442,6 +442,7 @@ work while the daemon runs:
                                              unknown app should use
   openrazer-win appwatch ignore cs2.exe      never ask about this app
   openrazer-win appwatch unignore cs2.exe    ask about it again
+  openrazer-win appwatch forget cs2.exe      drop it from the recently-seen list
 
 Profiles themselves are managed with `openrazer-win profile ...`."""
 
@@ -468,6 +469,7 @@ def cmd_appwatch(args) -> int:
         cfg.rules = [r for r in cfg.rules
                      if normalize_exe(r.get('exe')) != exe or str(r.get('device') or '') != str(args.device or '')]
         cfg.rules.append(rule)
+        cfg.drop_recent(exe)
         cfg.save(path)
         print('rule: {0} -> {1}{2}'.format(
             exe, args.profile, ' (device {0})'.format(args.device) if args.device else ''))
@@ -507,16 +509,20 @@ def cmd_appwatch(args) -> int:
         cfg.save(path)
         print('asking about unknown apps: {0}'.format('on' if cfg.prompt_unknown else 'off'))
         return 0
-    if action in ('ignore', 'unignore'):
+    if action in ('ignore', 'unignore', 'forget'):
         exe = normalize_exe(args.exe)
         if not exe:
             raise CliError('{0} needs an executable: appwatch {0} cs2.exe'.format(action))
         if action == 'ignore':
             cfg.ignore(exe)
+            cfg.drop_recent(exe)
             print('will not ask about {0} again'.format(exe))
-        else:
+        elif action == 'unignore':
             cfg.unignore(exe)
             print('will ask about {0} again'.format(exe))
+        else:
+            cfg.drop_recent(exe)
+            print('forgotten from the recently-seen list: {0}'.format(exe))
         cfg.save(path)
         return 0
     print('appwatch: {0}'.format('enabled' if cfg.enabled else 'disabled'))
@@ -535,6 +541,11 @@ def cmd_appwatch(args) -> int:
         print('  (none)')
     if cfg.ignored:
         print('never asked about: {0}'.format(', '.join(cfg.ignored)))
+    print('recently seen, not linked:')
+    for entry in reversed(cfg.recent):
+        print('  {0} (seen {1})'.format(entry.get('exe'), entry.get('seen', '?')))
+    if not cfg.recent:
+        print('  (none)')
     return 0
 
 
@@ -1777,7 +1788,7 @@ def build_parser() -> argparse.ArgumentParser:
                    epilog=APPWATCH_HELP)
     appwatch.add_argument('action', nargs='?', default='status',
                           choices=('status', 'enable', 'disable', 'add', 'remove', 'default',
-                                   'prompt', 'ignore', 'unignore'))
+                                   'prompt', 'ignore', 'unignore', 'forget'))
     appwatch.add_argument('exe', nargs='?')
     appwatch.add_argument('profile', nargs='?')
     appwatch.add_argument('--device', '-d')

@@ -866,10 +866,11 @@ class DaemonService:
     def rpc_appwatch_pending(self) -> dict:
         watcher = self.appwatch
         if watcher is None:
-            return {'pending': None, 'prompt_unknown': True, 'enabled': False}
+            return {'pending': None, 'prompt_unknown': True, 'enabled': False, 'recent': []}
         return {'pending': watcher.pending(),
                 'prompt_unknown': watcher.config.prompt_unknown,
-                'enabled': watcher.config.enabled}
+                'enabled': watcher.config.enabled,
+                'recent': list(watcher.config.recent)}
 
     def rpc_appwatch_resolve(self, exe: str, action: str, profile: Optional[str] = None,
                              device: Optional[str] = None, seq: Optional[int] = None) -> dict:
@@ -886,6 +887,13 @@ class DaemonService:
         if not isinstance(enabled, bool):
             raise RpcError(INVALID_PARAMS, 'enabled must be a boolean')
         return self.appwatch.set_prompt(enabled)
+
+    def rpc_appwatch_set_enabled(self, enabled: bool) -> dict:
+        if self.appwatch is None:
+            raise RpcError(INVALID_PARAMS, 'appwatch is not running')
+        if not isinstance(enabled, bool):
+            raise RpcError(INVALID_PARAMS, 'enabled must be a boolean')
+        return self.appwatch.set_enabled(enabled)
 
 
 class RpcHandler(socketserver.StreamRequestHandler):
@@ -992,6 +1000,7 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'appwatch.pending': service.rpc_appwatch_pending,
             'appwatch.resolve': service.rpc_appwatch_resolve,
             'appwatch.set_prompt': service.rpc_appwatch_set_prompt,
+            'appwatch.set_enabled': service.rpc_appwatch_set_enabled,
             'devices.list': service.rpc_list_devices,
             'devices.unsupported': service.rpc_unsupported,
             'device.capabilities': service.rpc_capabilities,
