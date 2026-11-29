@@ -696,6 +696,18 @@ class DaemonService:
             raise RpcError(INVALID_PARAMS, str(error)) from error
         return {'name': entry['name'], 'saved': entry['saved']}
 
+    def rpc_profile_update(self, serial: str, name: str) -> dict:
+        """Overwrite an existing profile with what the device has now, without switching to it."""
+        device = self._device(serial)
+        capture_current(device, self.persistence)
+        try:
+            self.profiles.get(device.serial, name)     # update never creates
+            entry = self.profiles.put(
+                device.serial, name, self._snapshot(device), activate=False)
+        except ProfileError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from error
+        return {'name': entry['name'], 'saved': entry['saved']}
+
     def _switch(self, device, profile: dict) -> None:
         """Put `profile` on `device` and make it the one the device follows."""
         with self._lock:
@@ -872,6 +884,7 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'snaptap.set': service.rpc_snaptap_set,
             'profile.list': service.rpc_profile_list,
             'profile.save': service.rpc_profile_save,
+            'profile.update': service.rpc_profile_update,
             'profile.load': service.rpc_profile_load,
             'profile.create': service.rpc_profile_create,
             'profile.delete': service.rpc_profile_delete,

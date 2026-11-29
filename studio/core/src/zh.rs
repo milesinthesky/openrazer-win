@@ -432,6 +432,8 @@ pub const ZH: &[(&str, &str)] = &[
     ("Right Alt", "右 Alt"),
     ("Profile “{}” applied", "已应用配置文件“{}”"),
     ("Profile “{}” deleted", "已删除配置文件“{}”"),
+    ("Profile “{}” now holds the current settings", "配置文件“{}”现在包含当前设置"),
+    ("Save the current settings into this profile", "将当前设置保存到此配置文件"),
     ("{} s", "{} 秒"),
     ("{} h {} min", "{} 小时 {} 分钟"),
     ("General", "常规"),

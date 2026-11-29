@@ -745,6 +745,10 @@ fn profile_row(app: &mut App, ui: &mut egui::Ui, serial: &str, profile: &serde_j
                     app.device_ui.duplicate_name.clear();
                     app.device_ui.copying = false;
                 }
+                if ui.add(IconButton::new(icon::SAVE, t("Save the current settings into this profile")).size(32.0)).clicked() {
+                    app.flush_device(serial);
+                    app.send(Command::Profile { action: "update", serial: serial.to_string(), name: name.clone(), quiet: false });
+                }
                 if ui.add(Button::secondary(t("Apply")).icon(icon::CHECK).min_width(110.0)).clicked() {
                     app.flush_device(serial);
                     app.send(Command::Profile { action: "load", serial: serial.to_string(), name: name.clone(), quiet: false });

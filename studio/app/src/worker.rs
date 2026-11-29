@@ -312,6 +312,19 @@ impl Worker {
         }
         self.poll_batteries();
         self.poll_onboard_profiles();
+        self.poll_macros();
+    }
+
+    /// The daemon may have switched a profile itself (appwatch): re-read the
+    /// live bindings so the Buttons tab shows what is actually in force.
+    fn poll_macros(&mut self) {
+        let serials: Vec<String> = {
+            let shared = self.shared.lock().unwrap();
+            shared.details.iter().filter(|(_, d)| d.macros.is_some()).map(|(s, _)| s.clone()).collect()
+        };
+        for serial in serials {
+            self.reload_macros(&serial);
+        }
     }
 
     fn slow_poll(&mut self) {
@@ -558,6 +571,9 @@ impl Worker {
         // page takes its layers from it, and with the last profile's still
         // here it showed those, and saved them into this one (issue #19).
         self.read_software();
+        // The live button bindings go with the profile too (they are part of
+        // its state since 1.7.2): re-read them so the Buttons tab follows.
+        self.reload_macros(serial);
         // Last: the new generation is what has the page take up the values
         // just read, so they have to be there first.
         self.load_persistence();
@@ -678,6 +694,7 @@ impl Worker {
                 let result = self.with(|c| c.call(&method, json!({ "serial": serial, "name": name })));
                 let text = match action {
                     "load" => tf("Profile “{}” applied", &[&name]),
+                    "update" => tf("Profile “{}” now holds the current settings", &[&name]),
                     _ => tf("Profile “{}” deleted", &[&name]),
                 };
                 if quiet {

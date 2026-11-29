@@ -210,6 +210,21 @@ def test_a_profile_from_before_buttons_still_loads_and_leaves_them_alone(service
     assert service.macros.bindings(mouse.serial)['MOUSE4']['button'] == 'middle'
 
 
+def test_update_writes_current_into_an_existing_profile_without_switching(service):
+    keyboard = by_pid(service, BLACKWIDOW)
+    serial = keyboard.serial
+    service.rpc_profile_save(serial, 'Desktop')
+    service.rpc_call(serial, 'set_static', [255, 0, 0])
+    service.rpc_profile_save(serial, 'Gaming')            # active: Gaming, red
+    service.rpc_call(serial, 'set_static', [0, 0, 255])    # blue, kept into Gaming
+    service.rpc_profile_update(serial, 'Desktop')          # Desktop := blue, no switch
+    assert active_rows(service, serial) == ['Gaming']
+    assert stored(service, serial, 'Desktop')['zones']['backlight']['colors'][:3] == [0, 0, 255]
+    # A name that does not exist is refused, like save on a taken name is not.
+    with pytest.raises(RpcError):
+        service.rpc_profile_update(serial, 'Nope')
+
+
 # -- switching profiles switches the device -----------------------------------
 
 @pytest.mark.parametrize('pid, method, first, second, read', [
