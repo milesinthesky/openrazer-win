@@ -735,7 +735,7 @@ fn recent_apps(app: &mut App, ui: &mut egui::Ui, serial: &str, snap: &Snapshot, 
                     ui.label(widgets::dim(&seen));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.add(Button::ghost(t("Forget")).small().on_hover_text(t("Remove it from this list"))).clicked() {
+                    if ui.add(Button::ghost(t("Forget")).small()).on_hover_text(t("Remove it from this list")).clicked() {
                         app.send(Command::AppwatchResolve { exe: exe.clone(), action: "forget", profile: None, device: None });
                     }
                     let id = egui::Id::new(("recent-pick", &exe));
