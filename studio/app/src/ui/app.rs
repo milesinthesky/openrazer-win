@@ -94,6 +94,8 @@ pub struct App {
     capture: Option<Capture>,
     /// The library macro the screenshot hook opened, so it is opened once.
     macros_opened: Option<usize>,
+    /// The seq of the unknown-app prompt already brought to the front.
+    prompt_seen: Option<u64>,
     /// eframe shows the window after its first frame whatever the viewport
     /// asked for, so a background start hides it again for a few frames.
     hide_frames: u8,
@@ -186,6 +188,7 @@ impl App {
             hide_frames: if background && tray_ok { 4 } else { 0 },
             capture,
             macros_opened: None,
+            prompt_seen: None,
         }
     }
 
@@ -295,6 +298,19 @@ impl eframe::App for App {
         let snap = self.shared.lock().unwrap().clone();
         self.sync(&snap);
         self.flush_pending(ctx);
+        // A new unknown-app prompt brings the window forward, so the question
+        // is seen even when Studio sits in the tray.
+        let seq = snap.appwatch.get("pending").and_then(|p| p["seq"].as_u64());
+        if let Some(seq) = seq {
+            if self.prompt_seen != Some(seq) {
+                self.prompt_seen = Some(seq);
+                shell::show();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        } else {
+            self.prompt_seen = None;
+        }
         // Worked out in the tray too: hovering the icon is how it is read there.
         let batteries: Vec<(String, f64, bool)> = snap
             .devices
@@ -328,6 +344,7 @@ impl eframe::App for App {
         });
 
         self.toast_area(ctx, &snap);
+        self.appwatch_prompt(ctx, &snap);
         self.capture(ctx, &snap);
     }
 
@@ -537,6 +554,81 @@ impl App {
             ui.painter().rect_filled(bar, CornerRadius::same(2), colour.gamma_multiply(fade));
         });
         ctx.request_repaint_after(Duration::from_millis(50));
+    }
+
+    /// The unknown-app prompt (v1.7.6): the daemon saw an app with no linked
+    /// profile come to the front; ask which profile it should use.
+    fn appwatch_prompt(&mut self, ctx: &egui::Context, snap: &Snapshot) {
+        let Some(pending) = snap.appwatch.get("pending").filter(|p| p.is_object()).cloned() else { return };
+        let exe = pending["exe"].as_str().unwrap_or_default().to_string();
+        // Every profile of every device, labelled with the device's name.
+        let mut choices: Vec<(String, String, String)> = Vec::new();
+        for device in &snap.devices {
+            if let Some(detail) = snap.details.get(&device.serial) {
+                for profile in &detail.profiles {
+                    if let Some(name) = profile["name"].as_str() {
+                        choices.push((format!("{name} — {}", title(device, snap)), name.to_string(), device.serial.clone()));
+                    }
+                }
+            }
+        }
+        let mut selected = ctx.data(|d| d.get_temp::<String>(egui::Id::new("prompt-profile"))).unwrap_or_default();
+        if selected.is_empty() {
+            selected = choices.first().map(|c| c.0.clone()).unwrap_or_default();
+        }
+        let mut answer: Option<(&'static str, Option<String>, Option<String>)> = None;
+        let frame = Frame::new().fill(theme::SURFACE).stroke(Stroke::new(1.0_f32, theme::BORDER_HI)).corner_radius(CornerRadius::same(theme::RADIUS)).shadow(theme::shadow()).inner_margin(Margin::same(20));
+        let modal = egui::Modal::new(egui::Id::new("appwatch-prompt")).frame(frame).show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.horizontal(|ui| {
+                widgets::icon(ui, icon::GAME, 20.0, ACCENT);
+                ui.label(RichText::new(tf("{} just came to the front", &[&exe])).font(theme::bold(17.0)).color(TEXT));
+            });
+            widgets::help(ui, t("No profile is linked to it yet. Which profile should it use?"));
+            if choices.is_empty() {
+                widgets::help(ui, t("There are no profiles yet — make one on a device's Profiles tab first."));
+            } else {
+                let shown = selected.clone();
+                widgets::select(ui, "prompt-profile", shown, ui.available_width(), |ui| {
+                    for (label, _, _) in &choices {
+                        if widgets::option(ui, *label == selected, label).clicked() {
+                            selected = label.clone();
+                        }
+                    }
+                });
+            }
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("prompt-profile"), selected.clone()));
+            ui.add_space(4.0);
+            widgets::divider(ui);
+            let mut ask = snap.appwatch.get("prompt_unknown").and_then(|v| v.as_bool()).unwrap_or(true);
+            if widgets::toggle_row(ui, t("Ask about apps with no profile yet"), t("When an app that has no linked profile comes to the front, ask which profile it should use."), &mut ask) {
+                self.send(Command::AppwatchSetPrompt { on: ask });
+            }
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                let chosen = choices.iter().find(|c| c.0 == selected).map(|c| (c.1.clone(), c.2.clone()));
+                let link = ui.add(widgets::Button::primary(t("Link this app to the profile")).icon(icon::LINK).enabled(chosen.is_some()));
+                if link.clicked() {
+                    if let Some((profile, serial)) = chosen {
+                        answer = Some(("assign", Some(profile), Some(serial)));
+                    }
+                }
+                if ui.add(widgets::Button::secondary(t("Ignore this time")).min_width(120.0)).clicked() {
+                    answer = Some(("ignore", None, None));
+                }
+                if ui.add(widgets::Button::secondary(t("Never ask for this app")).min_width(160.0)).clicked() {
+                    answer = Some(("never", None, None));
+                }
+            });
+        });
+        if modal.should_close() && answer.is_none() {
+            answer = Some(("ignore", None, None));
+        }
+        if let Some((action, profile, device)) = answer {
+            self.send(Command::AppwatchResolve { exe, action, profile, device });
+        }
     }
 
     fn capture(&mut self, ctx: &egui::Context, snap: &Snapshot) {

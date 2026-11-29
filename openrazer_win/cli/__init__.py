@@ -438,6 +438,10 @@ work while the daemon runs:
   openrazer-win appwatch remove cs2.exe      drop the rule
   openrazer-win appwatch default Bureau -d 00c3  profile to fall back to
   openrazer-win appwatch default --clear     no fallback
+  openrazer-win appwatch prompt on|off       ask (in Studio) which profile an
+                                             unknown app should use
+  openrazer-win appwatch ignore cs2.exe      never ask about this app
+  openrazer-win appwatch unignore cs2.exe    ask about it again
 
 Profiles themselves are managed with `openrazer-win profile ...`."""
 
@@ -496,7 +500,27 @@ def cmd_appwatch(args) -> int:
         cfg.save(path)
         print('default for {0!r}: {1}'.format(selector, profile_name))
         return 0
+    if action == 'prompt':
+        if args.exe not in ('on', 'off'):
+            raise CliError('prompt needs on or off: appwatch prompt on')
+        cfg.prompt_unknown = args.exe == 'on'
+        cfg.save(path)
+        print('asking about unknown apps: {0}'.format('on' if cfg.prompt_unknown else 'off'))
+        return 0
+    if action in ('ignore', 'unignore'):
+        exe = normalize_exe(args.exe)
+        if not exe:
+            raise CliError('{0} needs an executable: appwatch {0} cs2.exe'.format(action))
+        if action == 'ignore':
+            cfg.ignore(exe)
+            print('will not ask about {0} again'.format(exe))
+        else:
+            cfg.unignore(exe)
+            print('will ask about {0} again'.format(exe))
+        cfg.save(path)
+        return 0
     print('appwatch: {0}'.format('enabled' if cfg.enabled else 'disabled'))
+    print('ask about unknown apps: {0}'.format('on' if cfg.prompt_unknown else 'off'))
     print('rules:')
     for rule in cfg.rules:
         print('  {0} -> {1}{2}'.format(
@@ -509,6 +533,56 @@ def cmd_appwatch(args) -> int:
         print('  {0}: {1}'.format(selector, profile))
     if not cfg.default_profiles:
         print('  (none)')
+    if cfg.ignored:
+        print('never asked about: {0}'.format(', '.join(cfg.ignored)))
+    return 0
+
+
+BACKUP_HELP = """\
+One-file backup of everything the daemon keeps in its data folder: profiles,
+app links, settings, saved lighting, key bindings, Snap Tap and integrations.
+
+  openrazer-win backup export C:\\backups\\openrazer.json   write it all to one file
+  openrazer-win backup import C:\\backups\\openrazer.json   read it back
+
+Importing first keeps what is there now as backup-before-import.json in the
+data folder, so a wrong import can be undone.  With the daemon running the
+files go through it and its in-memory copies are reloaded; without it, they
+are written directly."""
+
+
+def cmd_backup(args) -> int:
+    """Export or import a one-file backup of the daemon's data (v1.7.6)."""
+    from ..backup import BackupError, export_backup, import_backup
+
+    path = args.file
+    if not path:
+        raise CliError('backup {0} needs a file: backup {0} openrazer.json'.format(args.action))
+    method = 'backup.export' if args.action == 'export' else 'backup.import'
+    direct = export_backup if args.action == 'export' else import_backup
+    try:
+        client = RpcClient(timeout=5.0)
+    except DaemonUnavailable:
+        try:
+            result = direct(path)
+        except BackupError as error:
+            raise CliError(str(error)) from error
+    else:
+        try:
+            result = client.call(method, path=path)
+        except RpcError as error:
+            raise CliError(str(error)) from error
+        finally:
+            client.close()
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+    files = result.get('files') or []
+    if args.action == 'export':
+        print('backup written to {0}: {1}'.format(path, ', '.join(files) or '(nothing yet)'))
+    else:
+        print('backup restored from {0}: {1}'.format(path, ', '.join(files)))
+        print('what was there before is kept in the data folder as backup-before-import.json')
     return 0
 
 
@@ -1702,11 +1776,19 @@ def build_parser() -> argparse.ArgumentParser:
                    formatter_class=argparse.RawDescriptionHelpFormatter,
                    epilog=APPWATCH_HELP)
     appwatch.add_argument('action', nargs='?', default='status',
-                          choices=('status', 'enable', 'disable', 'add', 'remove', 'default'))
+                          choices=('status', 'enable', 'disable', 'add', 'remove', 'default',
+                                   'prompt', 'ignore', 'unignore'))
     appwatch.add_argument('exe', nargs='?')
     appwatch.add_argument('profile', nargs='?')
     appwatch.add_argument('--device', '-d')
     appwatch.add_argument('--clear', action='store_true')
+
+    backup = add('backup', cmd_backup,
+                 'export and import a one-file backup of all settings and profiles',
+                 formatter_class=argparse.RawDescriptionHelpFormatter,
+                 epilog=BACKUP_HELP)
+    backup.add_argument('action', choices=('export', 'import'))
+    backup.add_argument('file')
 
     macro = add('macro', cmd_macro, 'bind, record and test macro keys',
                 formatter_class=argparse.RawDescriptionHelpFormatter, epilog=MACRO_HELP)

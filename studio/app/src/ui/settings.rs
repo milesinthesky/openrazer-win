@@ -27,6 +27,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             if column == 0 {
                 general(app, ui);
                 support(app, ui, snap);
+                backup(app, ui);
                 about(app, ui);
             } else {
                 daemon(app, ui, snap);
@@ -164,6 +165,27 @@ fn daemon(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
             }
             if ui.add(Button::ghost(t("Open the daemon log")).icon(icon::TEXT).small()).clicked() {
                 let _ = std::process::Command::new("notepad").arg(crate::daemon::log_path()).spawn();
+            }
+        });
+    });
+}
+
+fn backup(app: &mut App, ui: &mut egui::Ui) {
+    widgets::panel(ui, t("Backup"), |ui| {
+        widgets::help(ui, t("All profiles, app links, key bindings and settings in one file, to keep or move to another PC."));
+        widgets::action_row(ui, t("Export a backup"), t("One file with everything the daemon keeps: profiles, app links, key bindings and settings."), 190.0, |ui| {
+            if ui.add(Button::secondary(t("Save a backup…")).icon(icon::SAVE)).clicked() {
+                if let Some(path) = rfd::FileDialog::new().set_file_name("openrazer-win-backup.json").add_filter(t("Backup"), &["json"]).set_title(t("Where should the backup be saved?")).save_file() {
+                    app.send(Command::Backup { export: true, path });
+                }
+            }
+        });
+        widgets::divider(ui);
+        widgets::action_row(ui, t("Restore a backup"), t("Reads one back. What is there now is first kept as backup-before-import.json in the data folder."), 190.0, |ui| {
+            if ui.add(Button::secondary(t("Open a backup…")).icon(icon::FOLDER)).clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter(t("Backup"), &["json"]).set_title(t("Which backup should be restored?")).pick_file() {
+                    app.send(Command::Backup { export: false, path });
+                }
             }
         });
     });

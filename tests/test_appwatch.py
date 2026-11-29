@@ -215,5 +215,152 @@ class WatcherTest(unittest.TestCase):
         self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'FPS')])
 
 
+class PromptConfigTest(unittest.TestCase):
+    def test_prompt_unknown_defaults_on_and_round_trips(self):
+        self.assertTrue(AppWatchConfig().prompt_unknown)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'appwatch.json')
+            cfg = AppWatchConfig({'prompt_unknown': False, 'ignored': ['CS2.exe', '']})
+            cfg.save(path)
+            loaded = AppWatchConfig.load(path)
+            self.assertFalse(loaded.prompt_unknown)
+            self.assertEqual(loaded.ignored, ['cs2.exe'])
+            self.assertTrue(loaded.is_ignored('cs2.EXE'))
+            loaded.unignore('cs2.exe')
+            self.assertFalse(loaded.is_ignored('cs2.exe'))
+            loaded.ignore('Game.exe')
+            self.assertTrue(loaded.is_ignored('GAME.EXE'))
+
+
+def make_prompt_watcher(tmp, rules=(), foreground=None, enabled=True, extra=None, serials=None):
+    path = os.path.join(tmp, 'appwatch.json')
+    data = {'enabled': enabled, 'debounce_s': 1.5, 'rules': [dict(r) for r in rules],
+            'default_profiles': {'00c3': 'Bureau'}}
+    data.update(extra or {})
+    AppWatchConfig(data).save(path)
+    clock = FakeClock()
+    if serials is None:
+        serials = (('UNKNOWN_153200C3_0000', 'Razer DeathAdder V3 Pro'),)
+    service = FakeService(serials=serials)
+    watcher = AppWatcher(service, path=path,
+                         foreground=foreground or SequenceForeground(['game.exe'] * 6),
+                         now=clock.now, sleep=lambda _s: None)
+    return watcher, service, clock, path
+
+
+def tick_n(watcher, clock, n):
+    for _ in range(n):
+        watcher.tick()
+        clock.advance(2.0)
+
+
+class PromptTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unknown_exe_sets_pending_once(self):
+        watcher, service, clock, _ = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 3)
+        pending = watcher.pending()
+        self.assertIsNotNone(pending)
+        self.assertEqual(pending['exe'], 'game.exe')
+        seq = pending['seq']
+        tick_n(watcher, clock, 3)
+        self.assertEqual(watcher.pending()['seq'], seq)
+        # Another unknown app asks again.
+        watcher._foreground = SequenceForeground(['other.exe'] * 4)
+        tick_n(watcher, clock, 3)
+        self.assertEqual(watcher.pending()['exe'], 'other.exe')
+        self.assertNotEqual(watcher.pending()['seq'], seq)
+
+    def test_known_exe_does_not_prompt(self):
+        watcher, service, clock, _ = make_prompt_watcher(
+            self.tmp.name, rules=[{'exe': 'game.exe', 'profile': 'FPS'}],
+            foreground=SequenceForeground(['game.exe'] * 4))
+        tick_n(watcher, clock, 4)
+        self.assertIsNone(watcher.pending())
+
+    def test_system_exe_never_prompts(self):
+        watcher, service, clock, _ = make_prompt_watcher(
+            self.tmp.name, foreground=SequenceForeground(['explorer.exe'] * 4))
+        tick_n(watcher, clock, 4)
+        self.assertIsNone(watcher.pending())
+
+    def test_prompt_off_or_watcher_off_or_no_devices_no_prompt(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, extra={'prompt_unknown': False})
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+        watcher, _, clock, _ = make_prompt_watcher(self.tmp.name, enabled=False)
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+        watcher, _, clock, _ = make_prompt_watcher(self.tmp.name, serials=())
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+
+    def test_ignored_exe_does_not_prompt(self):
+        watcher, _, clock, _ = make_prompt_watcher(
+            self.tmp.name, extra={'ignored': ['game.exe']})
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+
+    def test_resolve_assign_links_rule_and_applies(self):
+        watcher, service, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        self.assertEqual(watcher.pending()['exe'], 'game.exe')
+        result = watcher.resolve('game.exe', 'assign', profile='FPS',
+                                 device='UNKNOWN_153200C3_0000')
+        self.assertIsNone(watcher.pending())
+        self.assertEqual(result['rule']['exe'], 'game.exe')
+        cfg = AppWatchConfig.load(path)
+        self.assertEqual(cfg.rules[-1]['profile'], 'FPS')
+        self.assertEqual(cfg.rules[-1]['device'], 'UNKNOWN_153200C3_0000')
+        self.assertIn(('UNKNOWN_153200C3_0000', 'FPS'), service.applied)
+        # And the watcher now treats the app as known.
+        tick_n(watcher, clock, 2)
+        self.assertIsNone(watcher.pending())
+
+    def test_resolve_never_ignores_and_persists(self):
+        watcher, service, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        watcher.resolve('game.exe', 'never')
+        self.assertIsNone(watcher.pending())
+        self.assertIn('game.exe', AppWatchConfig.load(path).ignored)
+        # A fresh watcher on the same file does not ask again either.
+        clock2 = FakeClock()
+        watcher2 = AppWatcher(service, path=path,
+                              foreground=SequenceForeground(['game.exe'] * 4),
+                              now=clock2.now, sleep=lambda _s: None)
+        tick_n(watcher2, clock2, 3)
+        self.assertIsNone(watcher2.pending())
+
+    def test_resolve_ignore_clears_pending_without_persisting(self):
+        watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        watcher.resolve('game.exe', 'ignore')
+        self.assertIsNone(watcher.pending())
+        self.assertEqual(AppWatchConfig.load(path).ignored, [])
+        # Still not asked again this session.
+        tick_n(watcher, clock, 3)
+        self.assertIsNone(watcher.pending())
+
+    def test_resolve_rejects_bad_action(self):
+        watcher, _, clock, _ = make_prompt_watcher(self.tmp.name)
+        tick_n(watcher, clock, 2)
+        with self.assertRaises(ValueError):
+            watcher.resolve('game.exe', 'explode')
+        with self.assertRaises(ValueError):
+            watcher.resolve('game.exe', 'assign')
+
+    def test_set_prompt_persists(self):
+        watcher, _, _, path = make_prompt_watcher(self.tmp.name)
+        self.assertEqual(watcher.set_prompt(False), {'prompt_unknown': False})
+        self.assertFalse(AppWatchConfig.load(path).prompt_unknown)
+        tick_n(watcher, FakeClock(), 0)
+
+
 if __name__ == '__main__':
     unittest.main()

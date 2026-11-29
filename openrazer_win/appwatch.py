@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -22,6 +23,18 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_POLL_S = 1.0
 DEFAULT_DEBOUNCE_S = 1.5
+
+#: Foreground exes that are never worth asking about (v1.7.6): Windows
+#: shell and service processes, and the like.
+NEVER_PROMPT = frozenset({
+    'explorer.exe', 'dwm.exe', 'svchost.exe', 'dllhost.exe', 'conhost.exe',
+    'taskhostw.exe', 'runtimebroker.exe', 'sihost.exe', 'ctfmon.exe',
+    'searchindexer.exe', 'searchhost.exe', 'shellexperiencehost.exe',
+    'startmenuexperiencehost.exe', 'applicationframehost.exe',
+    'systemsettings.exe', 'taskmgr.exe', 'audiodg.exe', 'lockapp.exe',
+    'textinputhost.exe', 'mousocoreworker.exe', 'widgets.exe',
+    'widgetservice.exe',
+})
 
 
 def config_path() -> str:
@@ -47,6 +60,10 @@ class AppWatchConfig:
         self.debounce_s = float(data.get('debounce_s', DEFAULT_DEBOUNCE_S))
         self.default_profiles: dict = dict(data.get('default_profiles') or {})
         self.rules: list = [dict(r) for r in (data.get('rules') or []) if isinstance(r, dict)]
+        #: Ask (once per app, via Studio) which profile an unknown app should use.
+        self.prompt_unknown = bool(data.get('prompt_unknown', True))
+        #: Exes the user said to never ask about.
+        self.ignored: list = [normalize_exe(e) for e in (data.get('ignored') or []) if normalize_exe(e)]
 
     @classmethod
     def load(cls, path: str) -> 'AppWatchConfig':
@@ -66,6 +83,8 @@ class AppWatchConfig:
             'debounce_s': self.debounce_s,
             'default_profiles': self.default_profiles,
             'rules': self.rules,
+            'prompt_unknown': self.prompt_unknown,
+            'ignored': self.ignored,
         }
 
     def save(self, path: str) -> None:
@@ -107,6 +126,19 @@ class AppWatchConfig:
                 return profile
         return None
 
+    def is_ignored(self, exe: Optional[str]) -> bool:
+        return normalize_exe(exe) in self.ignored
+
+    def ignore(self, exe: str) -> str:
+        key = normalize_exe(exe)
+        if key and key not in self.ignored:
+            self.ignored.append(key)
+        return key
+
+    def unignore(self, exe: str) -> None:
+        key = normalize_exe(exe)
+        self.ignored = [e for e in self.ignored if e != key]
+
 
 class AppWatcher:
     """Watches the foreground window and loads profiles through the service."""
@@ -127,6 +159,16 @@ class AppWatcher:
         self._last_exe: Optional[str] = None
         self._last_change = 0.0
         self._applied: dict = {}
+        #: The unknown-app prompt waiting for an answer (v1.7.6), if any.
+        self._pending_lock = threading.Lock()
+        self._pending: Optional[dict] = None
+        self._seq = 0
+        #: Exes already asked about this session, dismissed or not.
+        self._prompted: set = set()
+
+    @property
+    def config(self) -> AppWatchConfig:
+        return self._cfg
 
     def _foreground_exe(self) -> Optional[str]:
         if self._foreground is not None:
@@ -161,6 +203,70 @@ class AppWatcher:
             logger.warning('appwatch: could not load profile %r on %s: %s', profile, serial, error)
             return False
 
+    # -- the unknown-app prompt (v1.7.6) ------------------------------------
+    def _maybe_prompt(self, exe: Optional[str]) -> None:
+        """Record an unknown foreground exe as waiting for a profile choice."""
+        cfg = self._cfg
+        key = normalize_exe(exe)
+        if not cfg.enabled or not cfg.prompt_unknown or not key:
+            return
+        if key in NEVER_PROMPT or key == os.path.basename(sys.executable).lower():
+            return
+        if cfg.is_ignored(key) or key in self._prompted:
+            return
+        devices = self._devices()
+        if not devices:
+            return
+        if any(cfg.rule_for(key, serial, name) is not None for serial, name in devices):
+            return
+        with self._pending_lock:
+            self._seq += 1
+            self._pending = {'exe': key, 'seq': self._seq}
+        self._prompted.add(key)
+        logger.info('appwatch: %s has no linked profile, asking which one', key)
+
+    def pending(self) -> Optional[dict]:
+        """The unknown app waiting for an answer, if any."""
+        with self._pending_lock:
+            return dict(self._pending) if self._pending is not None else None
+
+    def resolve(self, exe: str, action: str, profile: Optional[str] = None,
+                device: Optional[str] = None, seq: Optional[int] = None) -> dict:
+        """Answer the prompt: link the app to a profile, or dismiss it."""
+        key = normalize_exe(exe)
+        with self._pending_lock:
+            if self._pending is not None and (self._pending.get('exe') == key
+                                              or seq is not None and self._pending.get('seq') == seq):
+                self._pending = None
+        if action == 'assign':
+            if not key or not profile:
+                raise ValueError('assign needs an exe and a profile')
+            cfg = self._cfg
+            rule = {'exe': key, 'profile': str(profile)}
+            if device:
+                rule['device'] = str(device)
+            cfg.rules = [r for r in cfg.rules
+                         if not (normalize_exe(r.get('exe')) == key
+                                 and str(r.get('device') or '') == str(device or ''))]
+            cfg.rules.append(rule)
+            cfg.save(self._path)
+            if device:
+                self._apply(str(device), str(profile))
+            logger.info('appwatch: rule %s -> %s', key, profile)
+            return {'rule': rule}
+        if action == 'never':
+            self._cfg.ignore(key)
+            self._cfg.save(self._path)
+            return {'ignored': key}
+        if action == 'ignore':
+            return {'ignored_once': key}
+        raise ValueError('unknown action {0!r}'.format(action))
+
+    def set_prompt(self, enabled: bool) -> dict:
+        self._cfg.prompt_unknown = bool(enabled)
+        self._cfg.save(self._path)
+        return {'prompt_unknown': self._cfg.prompt_unknown}
+
     def tick(self) -> None:
         self._reload_if_changed()
         cfg = self._cfg
@@ -174,6 +280,7 @@ class AppWatcher:
             return
         if now - self._last_change < cfg.debounce_s:
             return
+        self._maybe_prompt(exe)
         for serial, name in self._devices():
             rule = cfg.rule_for(exe, serial, name)
             if rule is not None:

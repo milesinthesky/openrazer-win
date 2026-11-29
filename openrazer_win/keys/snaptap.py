@@ -376,6 +376,11 @@ class SnapTapSettings:
             handle.close()
         os.replace(handle.name, self.path)
 
+    def reload(self) -> None:
+        """Re-read the file, e.g. after a backup was imported (v1.7.6)."""
+        with self._lock:
+            self._load()
+
     def as_dict(self) -> dict:
         with self._lock:
             return json.loads(json.dumps(self._data))

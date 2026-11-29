@@ -35,6 +35,18 @@ class IntegrationSettings:
         except (OSError, ValueError):
             logger.warning('ignoring unreadable %s', self.path, exc_info=True)
 
+    def reload(self) -> None:
+        """Re-read the file, e.g. after a backup was imported (v1.7.6)."""
+        with self._lock:
+            try:
+                with open(self.path, encoding='utf-8') as handle:
+                    data = json.load(handle)
+                self._data = data if isinstance(data, dict) else {}
+            except FileNotFoundError:
+                self._data = {}
+            except (OSError, ValueError):
+                logger.warning('ignoring unreadable %s', self.path, exc_info=True)
+
     def enabled(self, name: str) -> bool:
         with self._lock:
             return self._data.get(name) is True

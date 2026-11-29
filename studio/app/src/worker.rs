@@ -127,6 +127,9 @@ pub struct Snapshot {
     pub snaptap: Value,
     /// The daemon's own settings, as `settings.get` returns them.
     pub daemon_settings: Value,
+    /// The appwatch prompt state, as `appwatch.pending` returns it:
+    /// `{ pending: { exe, seq } | null, prompt_unknown, enabled }`.
+    pub appwatch: Value,
     /// Why the daemon refused the last change to the programs Snap Tap stays
     /// out of. The panel shows it under the box, where the name was typed.
     pub snaptap_deny_error: Option<String>,
@@ -171,6 +174,12 @@ pub enum Command {
     SnapTap(Value),
     /// Set a daemon-side setting, e.g. whether the active profile follows changes.
     Settings { auto_keep_profile: bool },
+    /// Export or import a one-file backup of the daemon's settings and profiles.
+    Backup { export: bool, path: std::path::PathBuf },
+    /// Answer the "which profile for this app?" prompt.
+    AppwatchResolve { exe: String, action: &'static str, profile: Option<String>, device: Option<String> },
+    /// Turn the unknown-app prompt on or off.
+    AppwatchSetPrompt { on: bool },
 }
 
 /// What to re-read after a call succeeds.
@@ -284,6 +293,7 @@ impl Worker {
         let integrations = self.with(|c| c.call("integration.status", json!({}))).unwrap_or(Value::Null);
         let snaptap = self.with(|c| c.call("snaptap.status", json!({}))).unwrap_or(Value::Null);
         let daemon_settings = self.with(|c| c.call("settings.get", json!({}))).unwrap_or(json!({}));
+        let appwatch = self.with(|c| c.call("appwatch.pending", json!({}))).unwrap_or(json!({}));
         let devices: Vec<Device> = devices.as_array().map(|rows| rows.iter().map(parse_device).collect()).unwrap_or_default();
         let software = effects
             .get("active")
@@ -306,6 +316,7 @@ impl Worker {
             shared.integrations = integrations;
             shared.snaptap = snaptap;
             shared.daemon_settings = daemon_settings;
+            shared.appwatch = appwatch;
             let new = devices.iter().filter(|d| first || !shared.details.contains_key(&d.serial)).map(|d| d.serial.clone()).collect();
             shared.devices = devices;
             new
@@ -730,6 +741,54 @@ impl Worker {
                 }
                 if let Ok(value) = self.with(|c| c.call("settings.get", json!({}))) {
                     self.shared.lock().unwrap().daemon_settings = value;
+                }
+            }
+            Command::Backup { export, path } => {
+                let method = if export { "backup.export" } else { "backup.import" };
+                let result = self.with(|c| c.call(method, json!({ "path": &path })));
+                match &result {
+                    Ok(value) => {
+                        if export {
+                            self.toast(tf("Backup saved to {}", &[&path.display().to_string()]), false);
+                        } else {
+                            let files = value["files"].as_array()
+                                .map(|rows| rows.iter().filter_map(|f| f.as_str()).collect::<Vec<_>>().join(", "))
+                                .unwrap_or_default();
+                            let text = if files.is_empty() { t("Backup restored").into() } else { tf("Backup restored: {}", &[&files]) };
+                            self.toast(text, false);
+                            // The daemon reloaded its files; read them all back.
+                            self.poll();
+                        }
+                    }
+                    Err(error) => self.toast(error.to_string(), true),
+                }
+            }
+            Command::AppwatchResolve { exe, action, profile, device } => {
+                let result = self.with(|c| c.call("appwatch.resolve", json!({ "exe": &exe, "action": action, "profile": &profile, "device": &device })));
+                match &result {
+                    Ok(_) => {
+                        match action {
+                            "assign" => self.toast(tf("{} now loads the profile {}", &[&exe, &profile.clone().unwrap_or_default()]), false),
+                            "never" => self.toast(tf("You will not be asked about {} again", &[&exe]), false),
+                            _ => {}
+                        }
+                        if let Some(device) = &device {
+                            self.read_profiles(device);
+                            self.after_switch(device);
+                        }
+                    }
+                    Err(error) => self.toast(error.to_string(), true),
+                }
+                // The daemon cleared the pending event; drop the dialog now.
+                self.shared.lock().unwrap().appwatch["pending"] = Value::Null;
+            }
+            Command::AppwatchSetPrompt { on } => {
+                let result = self.with(|c| c.call("appwatch.set_prompt", json!({ "enabled": on })));
+                if let Err(error) = &result {
+                    self.toast(error.to_string(), true);
+                }
+                if let Ok(value) = self.with(|c| c.call("appwatch.pending", json!({}))) {
+                    self.shared.lock().unwrap().appwatch = value;
                 }
             }
             Command::MacroSet { serial, key, action } => {

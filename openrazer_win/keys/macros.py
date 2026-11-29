@@ -151,6 +151,11 @@ class MacroStore:
             handle.close()
         os.replace(handle.name, self.path)
 
+    def reload(self) -> None:
+        """Re-read the file, e.g. after a backup was imported (v1.7.6)."""
+        with self._lock:
+            self._load()
+
     def bindings(self, serial: str) -> dict:
         with self._lock:
             return copy.deepcopy(self._data.get(serial, {}))

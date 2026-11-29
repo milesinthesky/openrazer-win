@@ -675,6 +675,11 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     app.settings.auto_switch = auto;
                     app.save_settings();
                 }
+                widgets::divider(ui);
+                let mut ask = snap.appwatch.get("prompt_unknown").and_then(|v| v.as_bool()).unwrap_or(true);
+                if widgets::toggle_row(ui, t("Ask about apps with no profile yet"), t("When an app that has no linked profile comes to the front, a window asks which profile it should use."), &mut ask) {
+                    app.send(Command::AppwatchSetPrompt { on: ask });
+                }
             });
             widgets::panel(ui, t("Active profile"), |ui| {
                 let mut on = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);

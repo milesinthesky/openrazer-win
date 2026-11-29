@@ -825,6 +825,68 @@ class DaemonService:
             except OSError:
                 pass
 
+    # -- one-file backup (v1.7.6) -------------------------------------------
+    def _config_dir(self) -> str:
+        return os.path.dirname(self.persistence.path)
+
+    def rpc_backup_export(self, path: str) -> dict:
+        from ..backup import BackupError, export_backup
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError(INVALID_PARAMS, 'path must be a file name')
+        try:
+            return export_backup(path.strip(), self._config_dir())
+        except BackupError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from error
+
+    def rpc_backup_import(self, path: str) -> dict:
+        from ..backup import BackupError, import_backup
+        if not isinstance(path, str) or not path.strip():
+            raise RpcError(INVALID_PARAMS, 'path must be a file name')
+        try:
+            result = import_backup(path.strip(), self._config_dir())
+        except BackupError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from error
+        self._reload_state_files()
+        return result
+
+    def _reload_state_files(self) -> None:
+        """Re-read everything a backup import may have replaced (v1.7.6)."""
+        self.profiles.load()
+        self.macros.reload()
+        self.persistence.load()
+        self.auto_keep_active_profile = self._load_settings().get('auto_keep_active_profile', True)
+        snaptap_settings = getattr(self.snaptap, 'settings', None)
+        if snaptap_settings is not None and hasattr(snaptap_settings, 'reload'):
+            snaptap_settings.reload()
+        if hasattr(self.integrations, 'reload'):
+            self.integrations.reload()
+        # appwatch re-reads its file itself when the mtime changes.
+
+    # -- the unknown-app prompt (v1.7.6) -------------------------------------
+    def rpc_appwatch_pending(self) -> dict:
+        watcher = self.appwatch
+        if watcher is None:
+            return {'pending': None, 'prompt_unknown': True, 'enabled': False}
+        return {'pending': watcher.pending(),
+                'prompt_unknown': watcher.config.prompt_unknown,
+                'enabled': watcher.config.enabled}
+
+    def rpc_appwatch_resolve(self, exe: str, action: str, profile: Optional[str] = None,
+                             device: Optional[str] = None, seq: Optional[int] = None) -> dict:
+        if self.appwatch is None:
+            raise RpcError(INVALID_PARAMS, 'appwatch is not running')
+        try:
+            return self.appwatch.resolve(exe, action, profile=profile, device=device, seq=seq)
+        except ValueError as error:
+            raise RpcError(INVALID_PARAMS, str(error)) from error
+
+    def rpc_appwatch_set_prompt(self, enabled: bool) -> dict:
+        if self.appwatch is None:
+            raise RpcError(INVALID_PARAMS, 'appwatch is not running')
+        if not isinstance(enabled, bool):
+            raise RpcError(INVALID_PARAMS, 'enabled must be a boolean')
+        return self.appwatch.set_prompt(enabled)
+
 
 class RpcHandler(socketserver.StreamRequestHandler):
     """One client connection: authenticate once, then serve requests."""
@@ -925,6 +987,11 @@ class DaemonServer(socketserver.ThreadingTCPServer):
             'daemon.persistence': service.rpc_persistence,
             'settings.get': service.rpc_settings_get,
             'settings.set': service.rpc_settings_set,
+            'backup.export': service.rpc_backup_export,
+            'backup.import': service.rpc_backup_import,
+            'appwatch.pending': service.rpc_appwatch_pending,
+            'appwatch.resolve': service.rpc_appwatch_resolve,
+            'appwatch.set_prompt': service.rpc_appwatch_set_prompt,
             'devices.list': service.rpc_list_devices,
             'devices.unsupported': service.rpc_unsupported,
             'device.capabilities': service.rpc_capabilities,
