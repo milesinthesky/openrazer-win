@@ -21,6 +21,11 @@ mod win {
     const WM_TRAY: u32 = WM_APP + 1;
     const TRAY_UID: u32 = 1;
 
+    /// A window handle in a static: handles are raw pointers, not `Sync`.
+    struct SendHwnd(HWND);
+    unsafe impl Send for SendHwnd {}
+    unsafe impl Sync for SendHwnd {}
+
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -40,35 +45,50 @@ mod win {
 
     /// The message-only window owning the notification tray icon, made once.
     unsafe fn tray_window() -> HWND {
-        static WINDOW: OnceLock<HWND> = OnceLock::new();
-        *WINDOW.get_or_init(|| unsafe {
-            let instance: HINSTANCE = GetModuleHandleW(std::ptr::null()) as HINSTANCE;
-            let class = wide("OpenRazerStudioNotify");
-            let mut wc: WNDCLASSW = std::mem::zeroed();
-            wc.lpfnWndProc = Some(wnd_proc);
-            wc.hInstance = instance;
-            wc.lpszClassName = class.as_ptr();
-            RegisterClassW(&wc);
-            let name = wide("OpenRazer Studio notifications");
-            let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0, 0, 0, 0, 0, HWND_MESSAGE, 0, instance, std::ptr::null());
-            if hwnd != 0 {
-                let mut data: NOTIFYICONDATAW = std::mem::zeroed();
-                data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
-                data.hWnd = hwnd;
-                data.uID = TRAY_UID;
-                data.uFlags = NIF_MESSAGE | NIF_ICON;
-                data.uCallbackMessage = WM_TRAY;
-                data.hIcon = LoadIconW(0, IDI_APPLICATION);
-                Shell_NotifyIconW(NIM_ADD, &data);
-            }
-            hwnd
-        })
+        static WINDOW: OnceLock<SendHwnd> = OnceLock::new();
+        WINDOW
+            .get_or_init(|| unsafe {
+                let instance: HINSTANCE = GetModuleHandleW(std::ptr::null()) as HINSTANCE;
+                let class = wide("OpenRazerStudioNotify");
+                let mut wc: WNDCLASSW = std::mem::zeroed();
+                wc.lpfnWndProc = Some(wnd_proc);
+                wc.hInstance = instance;
+                wc.lpszClassName = class.as_ptr();
+                RegisterClassW(&wc);
+                let name = wide("OpenRazer Studio notifications");
+                let hwnd = CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    name.as_ptr(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    HWND_MESSAGE,
+                    std::ptr::null_mut(),
+                    instance,
+                    std::ptr::null(),
+                );
+                if !hwnd.is_null() {
+                    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+                    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+                    data.hWnd = hwnd;
+                    data.uID = TRAY_UID;
+                    data.uFlags = NIF_MESSAGE | NIF_ICON;
+                    data.uCallbackMessage = WM_TRAY;
+                    data.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+                    Shell_NotifyIconW(NIM_ADD, &data);
+                }
+                SendHwnd(hwnd)
+            })
+            .0
     }
 
     pub fn notify(title: &str, body: &str) {
         unsafe {
             let hwnd = tray_window();
-            if hwnd == 0 {
+            if hwnd.is_null() {
                 return;
             }
             let mut data: NOTIFYICONDATAW = std::mem::zeroed();
