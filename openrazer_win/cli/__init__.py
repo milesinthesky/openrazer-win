@@ -550,8 +550,9 @@ def cmd_appwatch(args) -> int:
 
 
 BACKUP_HELP = """\
-One-file backup of everything the daemon keeps in its data folder: profiles,
-app links, settings, saved lighting, key bindings, Snap Tap and integrations.
+One-file backup of everything kept in the data folder: profiles, app links
+(Studio's and the daemon's), ignored apps, settings, saved lighting, key
+bindings, Snap Tap and integrations.
 
   openrazer-win backup export C:\\backups\\openrazer.json   write it all to one file
   openrazer-win backup import C:\\backups\\openrazer.json   read it back

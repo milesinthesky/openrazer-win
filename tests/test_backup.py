@@ -22,15 +22,20 @@ class BackupTest(unittest.TestCase):
 
     def write_config(self, files):
         for name, content in files.items():
-            with open(os.path.join(self.dir, name), 'w', encoding='utf-8') as handle:
+            full = os.path.join(self.dir, name)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, 'w', encoding='utf-8') as handle:
                 json.dump(content, handle)
 
     def test_export_then_import_round_trip(self):
         original = {
             'profiles.json': {'SERIAL1': [{'name': 'FPS', 'saved': '2026-11-29', 'zones': {}}]},
-            'appwatch.json': {'enabled': True, 'rules': [{'exe': 'cs2.exe', 'profile': 'FPS'}]},
+            'appwatch.json': {'enabled': True, 'rules': [{'exe': 'cs2.exe', 'profile': 'FPS'}],
+                              'ignored': ['synapse.exe'], 'recent': [{'exe': 'game.exe', 'seen': 'x'}]},
             'settings.json': {'auto_keep_active_profile': False},
             'macros.json': {'SERIAL1': {'MOUSE4': {'keys': ['LEFTCTRL', 'C']}}},
+            'studio/settings.json': {'app_rules': [{'exe': 'valheim.exe', 'serial': 'SERIAL1', 'profile': 'Games'}],
+                                     'default_profiles': {'SERIAL1': 'Bureau'}, 'auto_switch': True},
         }
         self.write_config(original)
         backup = os.path.join(self.out, 'backup.json')
@@ -118,7 +123,7 @@ class BackupTest(unittest.TestCase):
 
     def test_managed_files_cover_the_daemon_state(self):
         for name in ('profiles.json', 'appwatch.json', 'settings.json', 'persistence.json',
-                     'macros.json', 'snaptap.json', 'integrations.json'):
+                     'macros.json', 'snaptap.json', 'integrations.json', 'studio/settings.json'):
             self.assertIn(name, MANAGED_FILES)
 
 

@@ -797,6 +797,7 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     }
                 });
             });
+            recent_apps(app, ui, &serial, snap, &profiles);
             widgets::panel(ui, t("Switching by app"), |ui| {
                 let mut auto = app.settings.auto_switch;
                 if widgets::toggle_row(ui, t("Switch profiles by app"), t("Link a profile to a game or app, and it is applied whenever that app is in front."), &mut auto) {
@@ -820,7 +821,6 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
                     app.device_ui.ignored_list = true;
                 }
             });
-            recent_apps(app, ui, &serial, snap, &profiles);
             widgets::panel(ui, t("Active profile"), |ui| {
                 let mut on = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
                 if widgets::toggle_row(ui, t("Keep the active profile up to date"), t("On: every change is written into the active profile as you make it. Off: changes stay on the device; use the save button on a profile to record them."), &mut on) {

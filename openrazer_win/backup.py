@@ -1,10 +1,11 @@
-"""One-file backup of everything the daemon keeps in its config folder (v1.7.6).
+"""One-file backup of everything kept in the config folder (v1.7.6, v1.7.13).
 
 profiles.json, appwatch.json, settings.json, persistence.json, macros.json,
-snaptap.json and integrations.json are gathered into a single JSON file that
-can be kept aside or moved to another PC.  Importing one writes them back;
-what was there before is first kept as ``backup-before-import.json`` in the
-same folder, so a wrong import can be undone.
+snaptap.json, integrations.json and Studio's own studio/settings.json (its app
+links and default profiles) are gathered into a single JSON file that can be
+kept aside or moved to another PC.  Importing one writes them back; what was
+there before is first kept as ``backup-before-import.json`` in the same folder,
+so a wrong import can be undone.
 """
 from __future__ import annotations
 
@@ -21,7 +22,9 @@ BACKUP_FORMAT = 'openrazer-win-backup'
 BACKUP_FORMAT_VERSION = 1
 SAFETY_FILE = 'backup-before-import.json'
 
-#: Every file in the config folder that is worth backing up.
+#: Every file in the config folder that is worth backing up.  Entries with a
+#: slash are subfolders of it (studio/settings.json: Studio's app links,
+#: default profiles and window settings, v1.7.13).
 MANAGED_FILES = (
     'profiles.json',
     'appwatch.json',
@@ -30,6 +33,7 @@ MANAGED_FILES = (
     'macros.json',
     'snaptap.json',
     'integrations.json',
+    'studio/settings.json',
 )
 
 
