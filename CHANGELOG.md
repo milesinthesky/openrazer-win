@@ -6,6 +6,18 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.12] - 2026-11-29
+
+### Fixed
+
+- **The prompt window stays open**: it is no longer closed when another window
+  comes to the front -- which closed it at once, since Studio brings itself
+  forward to show it.  Our own windows in front no longer switch profiles or
+  trigger the default fallback either.
+- **Cheaper foreground polling**: the foreground window's process path and
+  fullscreen look are cached by window handle, so a poll is a single
+  `GetForegroundWindow` call unless the window actually changed.
+
 ## [1.7.11] - 2026-11-29
 
 ### Added
