@@ -399,15 +399,27 @@ class PromptTest(unittest.TestCase):
         tick_n(watcher, clock, 3)
         self.assertIsNone(watcher.pending())
 
-    def test_pending_cleared_when_the_app_leaves_the_front(self):
+    def test_pending_stays_until_answered(self):
+        # The prompt modal stays open even when the app leaves the front
+        # (Studio bringing itself forward must not close it either).
         watcher, _, clock, path = make_prompt_watcher(self.tmp.name)
         tick_n(watcher, clock, 2)
         self.assertIsNotNone(watcher.pending())
         watcher._foreground = SequenceForeground(['explorer.exe'] * 3)
         tick_n(watcher, clock, 2)
-        self.assertIsNone(watcher.pending())
+        self.assertIsNotNone(watcher.pending())
         # The app stays in the recent list.
         self.assertEqual([e['exe'] for e in AppWatchConfig.load(path).recent], ['game.exe'])
+
+    def test_own_window_in_front_switches_nothing(self):
+        watcher, service, clock, _ = make_prompt_watcher(
+            self.tmp.name, rules=[{'exe': 'game.exe', 'profile': 'Games'}],
+            foreground=SequenceForeground(['game.exe'] * 3 + ['openrazer-studio.exe'] * 3))
+        tick_n(watcher, clock, 3)
+        self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'Games')])
+        tick_n(watcher, clock, 3)   # our own window in front: no fallback, no prompt
+        self.assertEqual(service.applied, [('UNKNOWN_153200C3_0000', 'Games')])
+        self.assertIsNone(watcher.pending())
 
     def test_unignore_removes_from_ignored_and_session_skip(self):
         watcher, _, clock, path = make_prompt_watcher(self.tmp.name)

@@ -84,6 +84,12 @@ def _win32():
     return user32, kernel32, procedure_type
 
 
+#: Cache of the foreground window's process path, keyed by window handle:
+#: GetForegroundWindow is called every poll, but OpenProcess +
+#: QueryFullProcessImageNameW only when the window actually changed (v1.7.12).
+_FOREGROUND_CACHE = {'window': 0, 'path': None}
+
+
 def foreground_process_path() -> Optional[str]:
     """The full path of the program in front, if it can be had."""
     win32 = _win32()
@@ -94,7 +100,11 @@ def foreground_process_path() -> Optional[str]:
     user32, kernel32, _ = win32
     window = user32.GetForegroundWindow()
     if not window:
+        _FOREGROUND_CACHE['window'] = 0
+        _FOREGROUND_CACHE['path'] = None
         return None
+    if _FOREGROUND_CACHE['window'] == window:
+        return _FOREGROUND_CACHE['path']
     pid = wintypes.DWORD()
     user32.GetWindowThreadProcessId(window, ctypes.byref(pid))
     process = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
@@ -107,6 +117,8 @@ def foreground_process_path() -> Optional[str]:
             return None
     finally:
         kernel32.CloseHandle(process)
+    _FOREGROUND_CACHE['window'] = window
+    _FOREGROUND_CACHE['path'] = path.value
     return path.value
 
 
@@ -124,6 +136,10 @@ _GWL_STYLE = -16
 _SM_CXSCREEN = 0
 _SM_CYSCREEN = 1
 
+#: Cache of the foreground window's fullscreen look, keyed by window handle
+#: (same idea as `_FOREGROUND_CACHE`; v1.7.12).
+_FULLSCREEN_CACHE = {'window': 0, 'value': None}
+
 
 def foreground_fullscreen() -> Optional[bool]:
     """True when the foreground window covers the primary screen and has no
@@ -140,6 +156,8 @@ def foreground_fullscreen() -> Optional[bool]:
     window = user32.GetForegroundWindow()
     if not window:
         return None
+    if _FULLSCREEN_CACHE['window'] == window:
+        return _FULLSCREEN_CACHE['value']
     rect = wintypes.RECT()
     if not user32.GetWindowRect(window, ctypes.byref(rect)):
         return None
@@ -151,7 +169,10 @@ def foreground_fullscreen() -> Optional[bool]:
     covers = (rect.right - rect.left) >= width - 2 and (rect.bottom - rect.top) >= height - 2 \
         and rect.left <= 2 and rect.top <= 2
     frameless = not (style & (_WS_CAPTION | _WS_THICKFRAME))
-    return bool(covers and frameless)
+    value = bool(covers and frameless)
+    _FULLSCREEN_CACHE['window'] = window
+    _FULLSCREEN_CACHE['value'] = value
+    return value
 
 
 def key_is_down(vk: int) -> bool:

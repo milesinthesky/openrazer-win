@@ -453,17 +453,16 @@ class AppWatcher:
         if exe != self._last_exe:
             self._last_exe = exe
             self._last_change = now
-            # The app the prompt was about left the front: close the prompt,
-            # but keep it in the recent list so it can still be linked.
-            with self._pending_lock:
-                if self._pending is not None and self._pending.get('exe') != normalize_exe(exe):
-                    self._pending = None
             return
         if now - self._last_change < cfg.debounce_s:
             return
         self._note_recent(exe)
         self._maybe_prompt(exe)
         self._warn_unmatched_selectors()
+        if normalize_exe(exe) in OWN_EXES:
+            # Our own window is in front (e.g. Studio showing the prompt):
+            # switch nothing, and leave any pending prompt alone.
+            return
         for serial, name, pid in self._devices():
             rule = cfg.rule_for(exe, serial, name, pid)
             if rule is not None:
