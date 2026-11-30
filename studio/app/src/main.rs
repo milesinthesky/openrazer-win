@@ -15,6 +15,7 @@ mod daemon;
 mod images;
 mod layout;
 mod notes;
+mod notify;
 mod outline;
 mod presses;
 mod preview;

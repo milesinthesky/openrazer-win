@@ -444,6 +444,7 @@ pub const RU: &[(&str, &str)] = &[
     ("Right Alt", "Правый Alt"),
     // -- profiles --------------------------------------------------------------------------
     ("Profile “{}” applied", "Профиль «{}» применён"),
+    ("Profile “{}” is now active", "Профиль «{}» теперь активен"),
     ("Profile “{}” deleted", "Профиль «{}» удалён"),
     ("{} just came to the front", "{} 刚刚切换到前台"),
     ("No profile is linked to it yet. Which profile should it use?", "还没有为它关联任何配置文件。要让它使用哪个配置文件？"),

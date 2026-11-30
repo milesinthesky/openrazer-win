@@ -356,6 +356,15 @@ impl Worker {
             };
             self.update(&serial, |d| d.profiles = rows);
             if new_active != old_active {
+                // A profile change made outside Studio (appwatch, the CLI):
+                // say so in the window and as a Windows notification, so it is
+                // seen even when Studio is parked in the tray.
+                if let Some(name) = &new_active {
+                    let name = name.clone();
+                    let text = tf("Profile “{}” is now active", &[&name]);
+                    self.toast(text.clone(), false);
+                    crate::notify::notify(crate::shell::WINDOW_TITLE, &text);
+                }
                 self.after_switch(&serial);
             }
         }
