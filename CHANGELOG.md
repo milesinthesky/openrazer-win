@@ -6,6 +6,20 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.13] - 2026-11-29
+
+### Added
+
+- **The backup also carries app links and ignored apps**: Studio's own
+  `studio/settings.json` (its app links, default profiles and window settings)
+  is now part of `backup export` / `backup import`, alongside the daemon's
+  `appwatch.json` (rules, ignored apps, recent list, defaults) already in.
+
+### Changed
+
+- On the Profiles tab, *Apps seen lately, not linked yet* now sits above
+  *Switching by app*.
+
 ## [1.7.12] - 2026-11-29
 
 ### Fixed
