@@ -6,6 +6,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.14] - 2026-11-29
+
+### Added
+
+- **A notification on every profile change**: when the active profile changes
+  outside Studio (appwatch rule, default fallback, `openrazer-win profile
+  load`), Studio shows a toast and pops a Windows notification (tray balloon
+  via `Shell_NotifyIconW`), so the switch is seen even with Studio in the
+  tray.  Changes made from Studio itself keep their existing toast only.
+
 ## [1.7.13] - 2026-11-29
 
 ### Added
