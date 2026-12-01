@@ -6,6 +6,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.17] - 2026-11-30
+
+### Fixed
+
+- **No extra icon left in the tray**: the notification icon is now added only
+  while a balloon is showing and removed again ~8 s later, and it uses the
+  app's own embedded icon instead of the generic Windows one.  Only Studio's
+  own tray icon remains (itself optional, via the "close to the tray"
+  setting).
+
 ## [1.7.16] - 2026-11-29
 
 ### Added
