@@ -8,6 +8,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [1.7.18] - 2026-11-30
 
+### Changed
+
+- **Profile-change notifications no longer use any tray icon**: they are now
+  real Windows toast notifications (Action Center) sent through the WinRT
+  `ToastNotificationManager` from a hidden PowerShell child, attributed to
+  "OpenRazer.Studio".  The transient `Shell_NotifyIconW` icon is gone
+  entirely, so the tray only ever shows Studio's own icon.
+
+## [1.7.17] - 2026-11-30
+
 ### Fixed
 
 - **No extra icon left in the tray**: the notification icon is now added only
