@@ -573,6 +573,9 @@ pub fn action_for(edit: &ButtonEdit) -> Option<String> {
         }
         Kind::Media => Some(format!("media:{}", edit.choice)),
         Kind::Dpi if edit.choice == "clutch" => Some(format!("dpi:clutch:{}", edit.clutch)),
+        // "profile:next" is a profile action, not a dpi: one -- the daemon
+        // rejects "dpi:profile:next" (v1.7.21).
+        Kind::Dpi if edit.choice == "profile:next" => Some("profile:next".into()),
         Kind::Dpi => Some(format!("dpi:{}", edit.choice)),
         Kind::Nothing => Some("off".into()),
     }
@@ -696,6 +699,9 @@ mod tests {
         assert_eq!(action_for(&edit(Kind::Keys, "", "  ", 0)), None);
         assert_eq!(action_for(&edit(Kind::Media, "volup", "", 0)).as_deref(), Some("media:volup"));
         assert_eq!(action_for(&edit(Kind::Dpi, "clutch", "", 800)).as_deref(), Some("dpi:clutch:800"));
+        // "Next profile" on the DPI button must not become "dpi:profile:next".
+        assert_eq!(action_for(&edit(Kind::Dpi, "profile:next", "", 0)).as_deref(), Some("profile:next"));
+        assert_eq!(action_for(&edit(Kind::Dpi, "cycle", "", 0)).as_deref(), Some("dpi:cycle"));
         assert_eq!(action_for(&edit(Kind::Nothing, "", "", 0)).as_deref(), Some("off"));
     }
 
