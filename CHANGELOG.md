@@ -6,7 +6,19 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.18] - 2026-11-30
+## [1.7.19] - 2026-12-04
+
+### Fixed
+
+- **No more unplug/replug needed after a PC boot**: right after startup a
+  dongle can be too busy to answer the serial read, and the pid-based fallback
+  was then cached forever -- so saved lighting, profiles and app links (all
+  keyed by the real serial) never matched until the dongle was replugged.
+  The fallback is now returned but never cached: the serial is read again
+  every few seconds, and when the real one appears the daemon reloads the
+  device's saved state (and the mouse-button hook follows the real serial).
+
+## [1.7.19] - 2026-11-30
 
 ### Changed
 
