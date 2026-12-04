@@ -103,3 +103,23 @@ def test_onboard_profile_change_cycles_the_pc_profile(tmp_path):
         assert service.profiles.active(serial) == 'One'
     finally:
         service.stop()
+
+
+def test_follow_logs_the_dpi_button_binding_once(tmp_path):
+    """The first poll says what the DPI button is bound to, so a press that
+    does nothing is diagnosable from daemon.log (v1.7.22)."""
+    import logging
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        device.get_active_onboard_profile = lambda: 1
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda profile, button, layer='normal': {'action': 'profile:next'}
+        with __import__('unittest').TestCase().assertLogs('openrazer_win.daemon.server', level='INFO') as caught:
+            service._follow_onboard_profiles(service.manager.devices)
+        text = '\n'.join(caught.output)
+        assert 'onboard profile 1 active' in text
+        assert "DPI button is bound to 'profile:next'" in text
+    finally:
+        service.stop()

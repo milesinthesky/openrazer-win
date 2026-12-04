@@ -175,6 +175,8 @@ class DaemonService:
         #: DPI or profile button pressed on the mouse -- is followed PC-side
         #: (v1.7.20).
         self._onboard_active: dict = {}
+        #: Devices whose onboard profile read failed, so the warning is logged once.
+        self._onboard_read_failed: set = set()
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -330,13 +332,37 @@ class DaemonService:
         for device in devices:
             try:
                 now = device.get_active_onboard_profile()
-            except Exception:  # noqa: BLE001 - a busy device is left for next time
+            except Exception as error:  # noqa: BLE001 - a busy device is left for next time
+                if device not in self._onboard_read_failed:
+                    self._onboard_read_failed.add(device)
+                    logger.warning('cannot read the onboard profile of %s (%s); '
+                                   'its profile/DPI button will not be followed',
+                                   device.name, error or type(error).__name__)
                 continue
             if now is None:
                 continue
+            if device in self._onboard_read_failed:
+                self._onboard_read_failed.discard(device)
+                logger.info('the onboard profile of %s reads again', device.name)
+            logger.debug('%s: onboard profile %s', device.name, now)
             previous = self._onboard_active.get(device)
             self._onboard_active[device] = now
-            if previous is None or previous == now:
+            if previous is None:
+                # First read: say what the mouse is on, and what its DPI button
+                # is bound to, so a press that does nothing is diagnosable.
+                logger.info('%s: onboard profile %s active', device.name, now)
+                try:
+                    dpi_id = next((b.get('id') for b in device.get_buttons()
+                                   if b.get('name') == 'dpi'), None)
+                    if dpi_id is not None:
+                        binding = device.get_button_binding(now or 1, dpi_id)
+                        logger.info('%s: DPI button is bound to %r on onboard profile %s',
+                                    device.name, binding.get('action'), now or 1)
+                except Exception:  # noqa: BLE001 - diagnosis only
+                    logger.debug('could not read the DPI button binding of %s',
+                                 device.name, exc_info=True)
+                continue
+            if previous == now:
                 continue
             names = self.profiles.names(device.serial)
             if not names:
@@ -349,6 +375,12 @@ class DaemonService:
                 logger.info('%s moved to onboard profile %s; loading profile %r',
                             device.name, now, nxt)
                 self._switch(device, entry)
+                # Absorb whatever our own switch changed, so it is not read
+                # back as another button press.
+                try:
+                    self._onboard_active[device] = device.get_active_onboard_profile()
+                except Exception:  # noqa: BLE001
+                    pass
             except Exception:  # noqa: BLE001 - the button press is not lost, just not followed
                 logger.warning('could not follow the onboard profile of %s', device.name,
                                exc_info=True)
