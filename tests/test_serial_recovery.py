@@ -108,7 +108,6 @@ def test_onboard_profile_change_cycles_the_pc_profile(tmp_path):
 def test_follow_logs_the_dpi_button_binding_once(tmp_path):
     """The first poll says what the DPI button is bound to, so a press that
     does nothing is diagnosable from daemon.log (v1.7.22)."""
-    import logging
     service = make_service(tmp_path, product_ids=(MOUSE,))
     service.start()
     try:
