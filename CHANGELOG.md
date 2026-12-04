@@ -6,7 +6,18 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.23] - 2026-12-04
+## [1.7.24] - 2026-12-04
+
+### Fixed
+
+- **DPI button = "next profile" is followed through the current DPI value too**:
+  on the DeathAdder V3 Pro the onboard profile register is unreadable and the
+  DPI *stage index* does not move on a profile switch, but the current DPI
+  does.  The daemon now watches (stage, DPI value) as its second signal, still
+  gated on the button being bound to "next profile", so a plain DPI change
+  never switches profiles.
+
+## [1.7.24] - 2026-12-04
 
 ### Fixed
 
@@ -19,7 +30,7 @@ uses [semantic versioning](https://semver.org/).
   presses.  Start-up diagnostics now always log something (register readable
   or not, and the DPI button's real binding).
 
-## [1.7.23] - 2026-12-04
+## [1.7.24] - 2026-12-04
 
 ### Fixed
 
@@ -30,7 +41,7 @@ uses [semantic versioning](https://semver.org/).
   switch so it is not read back as another button press.  If a press does
   nothing, `daemon.log` now says whether the binding is really in the mouse.
 
-## [1.7.23] - 2026-12-04
+## [1.7.24] - 2026-12-04
 
 ### Fixed
 
@@ -39,7 +50,7 @@ uses [semantic versioning](https://semver.org/).
   "unknown action"); it now sends `profile:next`, which the daemon accepts.
   Nothing had been written to the mouse when the error appeared.
 
-## [1.7.23] - 2026-12-04
+## [1.7.24] - 2026-12-04
 
 ### Added
 
@@ -51,7 +62,7 @@ uses [semantic versioning](https://semver.org/).
   too, not only on the mouse.  "Next profile" is also offered for the DPI
   button in Studio's own onboard editor.
 
-## [1.7.23] - 2026-12-04
+## [1.7.24] - 2026-12-04
 
 ### Fixed
 
@@ -63,7 +74,7 @@ uses [semantic versioning](https://semver.org/).
   every few seconds, and when the real one appears the daemon reloads the
   device's saved state (and the mouse-button hook follows the real serial).
 
-## [1.7.23] - 2026-11-30
+## [1.7.24] - 2026-11-30
 
 ### Changed
 
