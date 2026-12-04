@@ -6,7 +6,19 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.19] - 2026-12-04
+## [1.7.20] - 2026-12-04
+
+### Added
+
+- **The DPI button can switch profiles again**: a DPI (or profile) button
+  bound to "next profile" in the mouse's onboard memory makes the firmware
+  cycle its onboard profile; the daemon now polls the onboard active profile
+  (one short read per poll) and, when it changes, steps the PC-side profile to
+  the next one -- so pressing the button switches profiles in openrazer-win
+  too, not only on the mouse.  "Next profile" is also offered for the DPI
+  button in Studio's own onboard editor.
+
+## [1.7.20] - 2026-12-04
 
 ### Fixed
 
@@ -18,7 +30,7 @@ uses [semantic versioning](https://semver.org/).
   every few seconds, and when the real one appears the daemon reloads the
   device's saved state (and the mouse-button hook follows the real serial).
 
-## [1.7.19] - 2026-11-30
+## [1.7.20] - 2026-11-30
 
 ### Changed
 
