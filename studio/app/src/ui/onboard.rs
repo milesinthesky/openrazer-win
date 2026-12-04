@@ -409,8 +409,16 @@ fn media_actions() -> [(&'static str, &'static str); 6] {
     ]
 }
 
-fn dpi_actions() -> [(&'static str, &'static str); 4] {
-    [("up", t("DPI up")), ("down", t("DPI down")), ("cycle", t("Next DPI stage")), ("clutch", t("Hold for a DPI"))]
+fn dpi_actions() -> [(&'static str, &'static str); 5] {
+    [
+        ("up", t("DPI up")),
+        ("down", t("DPI down")),
+        ("cycle", t("Next DPI stage")),
+        ("clutch", t("Hold for a DPI")),
+        // The firmware runs this onboard binding itself, and the daemon
+        // follows the profile it switches to PC-side (v1.7.20).
+        ("profile:next", t("Next profile")),
+    ]
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<String> {

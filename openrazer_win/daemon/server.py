@@ -171,6 +171,10 @@ class DaemonService:
         #: The serial each device last answered with, so a serial that only
         #: becomes readable after boot (dongle busy) is noticed (v1.7.19).
         self._device_serials: dict = {}
+        #: The onboard active profile last seen per device, so a change -- the
+        #: DPI or profile button pressed on the mouse -- is followed PC-side
+        #: (v1.7.20).
+        self._onboard_active: dict = {}
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -301,6 +305,8 @@ class DaemonService:
         for device in before:
             if device not in current:
                 self._device_serials.pop(device, None)
+                self._onboard_active.pop(device, None)
+        self._follow_onboard_profiles(current)
         if self.effects is not None:
             # A host-rendered effect outlives its device otherwise: the thread
             # keeps writing to hardware that is no longer listed, which cannot
@@ -311,6 +317,41 @@ class DaemonService:
         if server is not None:
             # OpenRGB's clients are told, and ask for the devices again.
             server.devices_changed()
+
+    def _follow_onboard_profiles(self, devices) -> None:
+        """Follow the mouse's own profile switching PC-side (v1.7.20).
+
+        A DPI (or profile) button bound to "next profile" in the mouse's
+        onboard memory makes the firmware cycle its onboard profile; while the
+        daemon drives the device that is the only thing that happens, so the
+        PC-side profile is stepped to the next one to match.  One short read
+        per device per poll; devices that cannot tell are skipped.
+        """
+        for device in devices:
+            try:
+                now = device.get_active_onboard_profile()
+            except Exception:  # noqa: BLE001 - a busy device is left for next time
+                continue
+            if now is None:
+                continue
+            previous = self._onboard_active.get(device)
+            self._onboard_active[device] = now
+            if previous is None or previous == now:
+                continue
+            names = self.profiles.names(device.serial)
+            if not names:
+                continue
+            active = self.profiles.active(device.serial)
+            index = names.index(active) if active in names else -1
+            nxt = names[(index + 1) % len(names)]
+            try:
+                entry = self.profiles.get(device.serial, nxt)
+                logger.info('%s moved to onboard profile %s; loading profile %r',
+                            device.name, now, nxt)
+                self._switch(device, entry)
+            except Exception:  # noqa: BLE001 - the button press is not lost, just not followed
+                logger.warning('could not follow the onboard profile of %s', device.name,
+                               exc_info=True)
 
     # -- integrations --------------------------------------------------------
     def _paint_accent(self, device, colour) -> None:

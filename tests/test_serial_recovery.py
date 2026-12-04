@@ -76,3 +76,30 @@ def test_poll_hotplug_reloads_when_the_serial_appears(tmp_path):
         assert calls['restore'] > first
     finally:
         service.stop()
+
+
+def test_onboard_profile_change_cycles_the_pc_profile(tmp_path):
+    """A DPI button bound to "next profile" makes the firmware cycle the
+    onboard profile; the daemon then steps the PC-side profile (v1.7.20)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        assert service.profiles.active(serial) == 'One'
+        # First poll just records the onboard profile.
+        device.get_active_onboard_profile = lambda: 1
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+        # The button is pressed: the firmware moves to onboard profile 2.
+        device.get_active_onboard_profile = lambda: 2
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+        # Pressed again: wraps back to the first profile.
+        device.get_active_onboard_profile = lambda: 3
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+    finally:
+        service.stop()
