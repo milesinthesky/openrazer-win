@@ -6,7 +6,16 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.20] - 2026-12-04
+## [1.7.21] - 2026-12-04
+
+### Fixed
+
+- **"Next profile" on the DPI button no longer errors**: picking it in the
+  onboard editor built the invalid action `dpi:profile:next` (toast
+  "unknown action"); it now sends `profile:next`, which the daemon accepts.
+  Nothing had been written to the mouse when the error appeared.
+
+## [1.7.21] - 2026-12-04
 
 ### Added
 
@@ -18,7 +27,7 @@ uses [semantic versioning](https://semver.org/).
   too, not only on the mouse.  "Next profile" is also offered for the DPI
   button in Studio's own onboard editor.
 
-## [1.7.20] - 2026-12-04
+## [1.7.21] - 2026-12-04
 
 ### Fixed
 
@@ -30,7 +39,7 @@ uses [semantic versioning](https://semver.org/).
   every few seconds, and when the real one appears the daemon reloads the
   device's saved state (and the mouse-button hook follows the real serial).
 
-## [1.7.20] - 2026-11-30
+## [1.7.21] - 2026-11-30
 
 ### Changed
 
