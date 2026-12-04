@@ -285,7 +285,13 @@ class KeyService:
         """
         if is_mouse(device):
             with self._lock:
-                self._mice[device.serial] = device
+                serial = device.serial
+                # A pid-based fallback serial may have been noted before the
+                # real one was read (right after boot): drop the stale key.
+                for key, other in list(self._mice.items()):
+                    if other is device and key != serial:
+                        del self._mice[key]
+                self._mice[serial] = device
             self.refresh_buttons()
             return False
         if not self.running or not self.wants(device):

@@ -168,6 +168,9 @@ class DaemonService:
         self.first_sweep_pending = True
         #: Devices still waiting to be set up: device -> (attempts, retry at).
         self._pending: dict = {}
+        #: The serial each device last answered with, so a serial that only
+        #: becomes readable after boot (dongle busy) is noticed (v1.7.19).
+        self._device_serials: dict = {}
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -272,7 +275,17 @@ class DaemonService:
         current = self.manager.devices
         present = {device.serial for device in current}
         for device in current:
-            if device not in before and self._initialise(device) and self.accent.colour:
+            serial = device.serial
+            previous = self._device_serials.get(device)
+            self._device_serials[device] = serial
+            if previous is not None and previous != serial:
+                # Busy at boot, the dongle only now gave its real serial:
+                # reload everything keyed by it (saved lighting, profiles).
+                logger.info('%s now answers with serial %s (was %s); reloading its saved state',
+                            device.name, serial, previous)
+                if self._initialise(device) and self.accent.colour:
+                    self._paint_accent(device, self.accent.colour)
+            elif device not in before and self._initialise(device) and self.accent.colour:
                 # Away when the colour last changed, perhaps: it is told now.
                 self._paint_accent(device, self.accent.colour)
         now = time.monotonic()
@@ -285,6 +298,9 @@ class DaemonService:
             for device in before:
                 if device not in current:
                     self.keys.detach(device)
+        for device in before:
+            if device not in current:
+                self._device_serials.pop(device, None)
         if self.effects is not None:
             # A host-rendered effect outlives its device otherwise: the thread
             # keeps writing to hardware that is no longer listed, which cannot

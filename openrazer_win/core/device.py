@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import struct
 import threading
+import time
 from typing import Iterable, Optional
 
 from ..devices.database import DeviceInfo
@@ -193,6 +194,9 @@ class RazerDevice:
         self._lock = threading.RLock()
         self._single_profile = False  # set once the mouse is seen to keep no profile list
         self._serial: Optional[str] = None
+        #: When the serial may be read again after a failed attempt (the
+        #: pid-based fallback is returned meanwhile, but never cached).
+        self._serial_retry_at = 0.0
         self._firmware: Optional[str] = None
         self._capabilities: Optional[dict] = None
         #: Set once this port has put the device into driver mode, so that it
@@ -274,15 +278,29 @@ class RazerDevice:
     # -- device information ------------------------------------------------
     @property
     def serial(self) -> str:
-        """The device serial, cached after the first successful read."""
+        """The device serial, cached after the first successful read.
+
+        Right after a PC boot a dongle can be too busy to answer; the
+        pid-based fallback is then returned, but *not* cached -- the real
+        serial is read again on a later poll (at most every few seconds),
+        so everything keyed by the serial (saved lighting, profiles, app
+        links) starts matching without the dongle being unplugged (v1.7.19).
+        """
         if self._serial is None:
-            try:
-                env = self.run('read:device_serial', require_response=True)
-                raw = bytes(env.response.arguments[:22])
-                text = raw.split(b'\x00')[0].decode('ascii', 'ignore').strip()
-                self._serial = text or self._fallback_serial()
-            except (RecipeError, DeviceError):
-                self._serial = self._fallback_serial()
+            now = time.monotonic()
+            if now >= self._serial_retry_at:
+                self._serial_retry_at = now + 5.0
+                try:
+                    env = self.run('read:device_serial', require_response=True)
+                    raw = bytes(env.response.arguments[:22])
+                    text = raw.split(b'\x00')[0].decode('ascii', 'ignore').strip()
+                    if text:
+                        logger.info('%s answers with serial %s', self.name, text)
+                        self._serial = text
+                except (RecipeError, DeviceError):
+                    pass
+            if self._serial is None:
+                return self._fallback_serial()
         return self._serial
 
     def _fallback_serial(self) -> str:
