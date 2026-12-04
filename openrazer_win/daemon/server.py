@@ -177,6 +177,15 @@ class DaemonService:
         self._onboard_active: dict = {}
         #: Devices whose onboard profile read failed, so the warning is logged once.
         self._onboard_read_failed: set = set()
+        #: Devices already diagnosed once (first poll), per device.
+        self._onboard_seen: set = set()
+        #: The active DPI stage last seen per device -- the second signal for
+        #: the DPI button, for mice whose onboard profile register is
+        #: unreadable (v1.7.23).
+        self._dpi_stage: dict = {}
+        #: Whether the DPI button is bound to "next profile" (read once per
+        #: device); only then does a DPI-stage move count as a button press.
+        self._dpi_next_bound: dict = {}
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -308,6 +317,10 @@ class DaemonService:
             if device not in current:
                 self._device_serials.pop(device, None)
                 self._onboard_active.pop(device, None)
+                self._onboard_seen.discard(device)
+                self._onboard_read_failed.discard(device)
+                self._dpi_stage.pop(device, None)
+                self._dpi_next_bound.pop(device, None)
         self._follow_onboard_profiles(current)
         if self.effects is not None:
             # A host-rendered effect outlives its device otherwise: the thread
@@ -321,48 +334,83 @@ class DaemonService:
             server.devices_changed()
 
     def _follow_onboard_profiles(self, devices) -> None:
-        """Follow the mouse's own profile switching PC-side (v1.7.20).
+        """Follow the mouse's own profile switching PC-side (v1.7.20, v1.7.23).
 
         A DPI (or profile) button bound to "next profile" in the mouse's
-        onboard memory makes the firmware cycle its onboard profile; while the
-        daemon drives the device that is the only thing that happens, so the
-        PC-side profile is stepped to the next one to match.  One short read
-        per device per poll; devices that cannot tell are skipped.
+        onboard memory makes the firmware cycle its onboard profile.  Two
+        signals are watched, one short read each per poll:
+
+        * the onboard active profile register -- when the mouse answers it;
+        * the active DPI stage, but only when the DPI button is bound to
+          "next profile" -- some mice (the DeathAdder V3 Pro) do not answer
+          the register, yet each onboard profile carries its own DPI stage.
+
+        When either moves, the PC-side profile is stepped to the next one.
         """
         for device in devices:
+            # Signal A: the onboard active profile register.
             try:
                 now = device.get_active_onboard_profile()
             except Exception as error:  # noqa: BLE001 - a busy device is left for next time
+                now = None
                 if device not in self._onboard_read_failed:
                     self._onboard_read_failed.add(device)
                     logger.warning('cannot read the onboard profile of %s (%s); '
-                                   'its profile/DPI button will not be followed',
+                                   'following its DPI button via the DPI stage instead',
                                    device.name, error or type(error).__name__)
-                continue
-            if now is None:
-                continue
-            if device in self._onboard_read_failed:
-                self._onboard_read_failed.discard(device)
-                logger.info('the onboard profile of %s reads again', device.name)
-            logger.debug('%s: onboard profile %s', device.name, now)
+            else:
+                if device in self._onboard_read_failed:
+                    self._onboard_read_failed.discard(device)
+                    logger.info('the onboard profile of %s reads again', device.name)
+            if now is not None:
+                logger.debug('%s: onboard profile %s', device.name, now)
             previous = self._onboard_active.get(device)
-            self._onboard_active[device] = now
-            if previous is None:
-                # First read: say what the mouse is on, and what its DPI button
-                # is bound to, so a press that does nothing is diagnosable.
-                logger.info('%s: onboard profile %s active', device.name, now)
+            if now is not None:
+                self._onboard_active[device] = now
+            changed = now is not None and previous is not None and previous != now
+
+            # Signal B: the active DPI stage (only meaningful with "next profile").
+            stage = None
+            try:
+                stage = device.get_dpi_stages()[0]
+            except Exception:  # noqa: BLE001 - left for next time
+                pass
+            if stage is not None:
+                prev_stage = self._dpi_stage.get(device)
+                self._dpi_stage[device] = stage
+                if (not changed and prev_stage is not None and prev_stage != stage
+                        and self._dpi_next_bound.get(device)):
+                    changed = True
+                    logger.info('%s: DPI stage moved %s -> %s with the DPI button on '
+                                '"next profile"', device.name, prev_stage, stage)
+
+            if device not in self._onboard_seen:
+                # First poll: diagnose once -- what the mouse is on, and what
+                # its DPI button is bound to, so a press that does nothing is
+                # readable from daemon.log.
+                self._onboard_seen.add(device)
+                if now is None:
+                    logger.info('%s: onboard profile unreadable; following the DPI '
+                                'button via the DPI stage', device.name)
+                else:
+                    logger.info('%s: onboard profile %s active', device.name, now)
                 try:
                     dpi_id = next((b.get('id') for b in device.get_buttons()
-                                   if b.get('name') == 'dpi'), None)
+                                   if b.get('name') == 'dpi' or b.get('id') == 0x60), None)
                     if dpi_id is not None:
                         binding = device.get_button_binding(now or 1, dpi_id)
+                        action = binding.get('action')
+                        self._dpi_next_bound[device] = action == 'profile:next'
                         logger.info('%s: DPI button is bound to %r on onboard profile %s',
-                                    device.name, binding.get('action'), now or 1)
+                                    device.name, action, now or 1)
+                    else:
+                        self._dpi_next_bound[device] = False
                 except Exception:  # noqa: BLE001 - diagnosis only
+                    self._dpi_next_bound[device] = False
                     logger.debug('could not read the DPI button binding of %s',
                                  device.name, exc_info=True)
                 continue
-            if previous == now:
+            if not changed:
                 continue
             names = self.profiles.names(device.serial)
             if not names:
@@ -372,8 +420,8 @@ class DaemonService:
             nxt = names[(index + 1) % len(names)]
             try:
                 entry = self.profiles.get(device.serial, nxt)
-                logger.info('%s moved to onboard profile %s; loading profile %r',
-                            device.name, now, nxt)
+                logger.info('%s switched profile on the mouse (onboard %s, DPI stage %s); '
+                            'loading profile %r', device.name, now, stage, nxt)
                 self._switch(device, entry)
                 # Absorb whatever our own switch changed, so it is not read
                 # back as another button press.
@@ -381,8 +429,12 @@ class DaemonService:
                     self._onboard_active[device] = device.get_active_onboard_profile()
                 except Exception:  # noqa: BLE001
                     pass
-            except Exception:  # noqa: BLE001 - the button press is not lost, just not followed
-                logger.warning('could not follow the onboard profile of %s', device.name,
+                try:
+                    self._dpi_stage[device] = device.get_dpi_stages()[0]
+                except Exception:  # noqa: BLE001
+                    pass
+            except Exception:  # noqa: BLE001 - the press is not lost, just not followed
+                logger.warning('could not follow the profile switch of %s', device.name,
                                exc_info=True)
 
     # -- integrations --------------------------------------------------------
@@ -609,6 +661,12 @@ class DaemonService:
             raise RpcError(DEVICE_ERROR, str(error)) from error
         except (TypeError, ValueError) as error:
             raise RpcError(INVALID_PARAMS, str(error)) from error
+        if method in ('set_dpi', 'set_dpi_stages'):
+            # Our own DPI write must not be read back as a DPI-button press.
+            try:
+                self._dpi_stage[device] = device.get_dpi_stages()[0]
+            except Exception:  # noqa: BLE001
+                pass
         self.persistence.save()
         self._keep_in_profile(device)
         return result
@@ -832,6 +890,12 @@ class DaemonService:
                 # change would save that mixture into it.
                 self.persistence.save()
                 self.profiles.activate(device.serial, profile['name'])
+                try:
+                    # Our own profile switch may move the DPI stage; do not let
+                    # the button-follower read it back as a press (v1.7.23).
+                    self._dpi_stage[device] = device.get_dpi_stages()[0]
+                except Exception:  # noqa: BLE001
+                    pass
 
     def rpc_profile_load(self, serial: str, name: str) -> dict:
         device = self._device(serial)

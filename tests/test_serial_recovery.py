@@ -123,3 +123,37 @@ def test_follow_logs_the_dpi_button_binding_once(tmp_path):
         assert "DPI button is bound to 'profile:next'" in text
     finally:
         service.stop()
+
+
+def test_dpi_stage_change_cycles_when_button_is_next_profile(tmp_path):
+    """Mice whose onboard profile register is unreadable (DeathAdder V3 Pro)
+    are followed through the active DPI stage, but only when the DPI button
+    is bound to "next profile" (v1.7.23)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        state = {'stage': 1, 'bound': 'profile:next'}
+        device.get_active_onboard_profile = lambda: None     # register unreadable
+        device.get_dpi_stages = lambda: (state['stage'], [])
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda p, b, layer='normal': {'action': state['bound']}
+        service._follow_onboard_profiles(service.manager.devices)   # first poll: diagnose
+        assert service.profiles.active(serial) == 'One'
+        state['stage'] = 2                                       # button pressed
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+        state['stage'] = 3
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+        # Bound to something else: a stage change is just a DPI change.
+        state['bound'] = 'dpi:cycle'
+        service._dpi_next_bound[device] = False
+        state['stage'] = 4
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+    finally:
+        service.stop()
