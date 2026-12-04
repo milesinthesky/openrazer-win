@@ -179,10 +179,11 @@ class DaemonService:
         self._onboard_read_failed: set = set()
         #: Devices already diagnosed once (first poll), per device.
         self._onboard_seen: set = set()
-        #: The active DPI stage last seen per device -- the second signal for
-        #: the DPI button, for mice whose onboard profile register is
-        #: unreadable (v1.7.23).
-        self._dpi_stage: dict = {}
+        #: The (active DPI stage, current DPI) last seen per device -- the
+        #: second signal for the DPI button, for mice whose onboard profile
+        #: register is unreadable (v1.7.23; v1.7.24 adds the DPI value: an
+        #: onboard profile switch moves it even when the stage index stays).
+        self._dpi_sig: dict = {}
         #: Whether the DPI button is bound to "next profile" (read once per
         #: device); only then does a DPI-stage move count as a button press.
         self._dpi_next_bound: dict = {}
@@ -319,7 +320,7 @@ class DaemonService:
                 self._onboard_active.pop(device, None)
                 self._onboard_seen.discard(device)
                 self._onboard_read_failed.discard(device)
-                self._dpi_stage.pop(device, None)
+                self._dpi_sig.pop(device, None)
                 self._dpi_next_bound.pop(device, None)
         self._follow_onboard_profiles(current)
         if self.effects is not None:
@@ -369,20 +370,22 @@ class DaemonService:
                 self._onboard_active[device] = now
             changed = now is not None and previous is not None and previous != now
 
-            # Signal B: the active DPI stage (only meaningful with "next profile").
-            stage = None
+            # Signal B: the active DPI stage and the current DPI value (only
+            # meaningful with "next profile").  An onboard profile switch moves
+            # the DPI even when the stage index stays.
+            sig = None
             try:
-                stage = device.get_dpi_stages()[0]
+                sig = (device.get_dpi_stages()[0], device.get_dpi())
             except Exception:  # noqa: BLE001 - left for next time
                 pass
-            if stage is not None:
-                prev_stage = self._dpi_stage.get(device)
-                self._dpi_stage[device] = stage
-                if (not changed and prev_stage is not None and prev_stage != stage
+            if sig is not None:
+                prev_sig = self._dpi_sig.get(device)
+                self._dpi_sig[device] = sig
+                if (not changed and prev_sig is not None and prev_sig != sig
                         and self._dpi_next_bound.get(device)):
                     changed = True
-                    logger.info('%s: DPI stage moved %s -> %s with the DPI button on '
-                                '"next profile"', device.name, prev_stage, stage)
+                    logger.info('%s: DPI moved %s -> %s with the DPI button on '
+                                '"next profile"', device.name, prev_sig, sig)
 
             if device not in self._onboard_seen:
                 # First poll: diagnose once -- what the mouse is on, and what
@@ -420,8 +423,8 @@ class DaemonService:
             nxt = names[(index + 1) % len(names)]
             try:
                 entry = self.profiles.get(device.serial, nxt)
-                logger.info('%s switched profile on the mouse (onboard %s, DPI stage %s); '
-                            'loading profile %r', device.name, now, stage, nxt)
+                logger.info('%s switched profile on the mouse (onboard %s, DPI %s); '
+                            'loading profile %r', device.name, now, sig, nxt)
                 self._switch(device, entry)
                 # Absorb whatever our own switch changed, so it is not read
                 # back as another button press.
@@ -430,7 +433,7 @@ class DaemonService:
                 except Exception:  # noqa: BLE001
                     pass
                 try:
-                    self._dpi_stage[device] = device.get_dpi_stages()[0]
+                    self._dpi_sig[device] = (device.get_dpi_stages()[0], device.get_dpi())
                 except Exception:  # noqa: BLE001
                     pass
             except Exception:  # noqa: BLE001 - the press is not lost, just not followed
@@ -664,7 +667,7 @@ class DaemonService:
         if method in ('set_dpi', 'set_dpi_stages'):
             # Our own DPI write must not be read back as a DPI-button press.
             try:
-                self._dpi_stage[device] = device.get_dpi_stages()[0]
+                self._dpi_sig[device] = (device.get_dpi_stages()[0], device.get_dpi())
             except Exception:  # noqa: BLE001
                 pass
         self.persistence.save()
@@ -891,9 +894,9 @@ class DaemonService:
                 self.persistence.save()
                 self.profiles.activate(device.serial, profile['name'])
                 try:
-                    # Our own profile switch may move the DPI stage; do not let
-                    # the button-follower read it back as a press (v1.7.23).
-                    self._dpi_stage[device] = device.get_dpi_stages()[0]
+                    # Our own profile switch may move the DPI; do not let the
+                    # button-follower read it back as a press (v1.7.23).
+                    self._dpi_sig[device] = (device.get_dpi_stages()[0], device.get_dpi())
                 except Exception:  # noqa: BLE001
                     pass
 

@@ -156,3 +156,28 @@ def test_dpi_stage_change_cycles_when_button_is_next_profile(tmp_path):
         assert service.profiles.active(serial) == 'One'
     finally:
         service.stop()
+
+
+def test_dpi_value_change_also_counts(tmp_path):
+    """An onboard profile switch can move the current DPI while the stage
+    index stays: that must count as a button press too (v1.7.24)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        state = {'dpi': (800, 800)}
+        device.get_active_onboard_profile = lambda: None
+        device.get_dpi_stages = lambda: (1, [])
+        device.get_dpi = lambda: state['dpi']
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda p, b, layer='normal': {'action': 'profile:next'}
+        service._follow_onboard_profiles(service.manager.devices)   # diagnose
+        assert service.profiles.active(serial) == 'One'
+        state['dpi'] = (1600, 1600)                                 # profile switch moved the DPI
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+    finally:
+        service.stop()
