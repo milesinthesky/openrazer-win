@@ -6,6 +6,25 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.31] - 2026-12-05
+
+### Added
+
+- **"The DPI button switches profile" now follows the press itself through a
+  keyboard key**: the firmware of e.g. the DeathAdder V3 Pro consumes the DPI
+  button's own "next profile" onboard binding and sends nothing to the host,
+  while any other onboard binding (mute, volume up, middle click, a DPI
+  stage...) works fine.  So bind the DPI button to a function key under
+  "Saved in the mouse" (Keys), and the daemon's new low-level keyboard hook
+  (WH_KEYBOARD_LL) catches that key the instant the button is pressed and loads
+  the next profile -- the DPI value is not involved at all.  The watched key is
+  swallowed so it reaches nothing else.
+- **The trigger key is a setting** (`dpi_button_trigger_key`, F13..F24, default
+  F13): with the DPI-button switch on, the Keys tab of Studio shows a selector
+  to pick any free function key (e.g. F24 when F13 is already used elsewhere).
+  Changing it re-arms the hook on the new key at once.
+
+
 ## [1.7.29] - 2026-12-05
 
 ### Changed
