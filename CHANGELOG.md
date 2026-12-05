@@ -6,7 +6,18 @@ uses [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [1.7.25] - 2026-12-05
+## [1.7.26] - 2026-12-05
+
+### Added
+
+- **"The DPI button switches profile"** (Keys tab in Studio): when on, a DPI
+  change not made by openrazer-win -- i.e. the mouse's DPI button pressed while
+  bound to a DPI action ("Next DPI stage", the default) -- loads the next
+  profile, and the profile's own DPI is applied right after.  This works on
+  mice whose onboard profile register cannot be read (DeathAdder V3 Pro), where
+  a "next profile" onboard binding is invisible to the host.
+
+## [1.7.26] - 2026-12-05
 
 ### Fixed
 
@@ -16,7 +27,7 @@ uses [semantic versioning](https://semver.org/).
   so a DPI-button press landing in that window was never seen.  BUSY replies
   are now retried up to 3 times within the same poll (50 ms apart).
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Fixed
 
@@ -27,7 +38,7 @@ uses [semantic versioning](https://semver.org/).
   gated on the button being bound to "next profile", so a plain DPI change
   never switches profiles.
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Fixed
 
@@ -40,7 +51,7 @@ uses [semantic versioning](https://semver.org/).
   presses.  Start-up diagnostics now always log something (register readable
   or not, and the DPI button's real binding).
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Fixed
 
@@ -51,7 +62,7 @@ uses [semantic versioning](https://semver.org/).
   switch so it is not read back as another button press.  If a press does
   nothing, `daemon.log` now says whether the binding is really in the mouse.
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Fixed
 
@@ -60,7 +71,7 @@ uses [semantic versioning](https://semver.org/).
   "unknown action"); it now sends `profile:next`, which the daemon accepts.
   Nothing had been written to the mouse when the error appeared.
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Added
 
@@ -72,7 +83,7 @@ uses [semantic versioning](https://semver.org/).
   too, not only on the mouse.  "Next profile" is also offered for the DPI
   button in Studio's own onboard editor.
 
-## [1.7.25] - 2026-12-04
+## [1.7.26] - 2026-12-04
 
 ### Fixed
 
@@ -84,7 +95,7 @@ uses [semantic versioning](https://semver.org/).
   every few seconds, and when the real one appears the daemon reloads the
   device's saved state (and the mouse-button hook follows the real serial).
 
-## [1.7.25] - 2026-11-30
+## [1.7.26] - 2026-11-30
 
 ### Changed
 
