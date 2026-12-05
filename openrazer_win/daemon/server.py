@@ -191,6 +191,10 @@ class DaemonService:
         #: Whether the DPI button is bound to "next profile" (read once per
         #: device); only then does a DPI-stage move count as a button press.
         self._dpi_next_bound: dict = {}
+        #: Per device, monotonic time until which DPI moves are ignored: one
+        #: press makes the DPI read swing (to (0, (0, 0)) mid-switch and back),
+        #: which must count as a single press (v1.7.27).
+        self._dpi_quiet_until: dict = {}
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -326,6 +330,7 @@ class DaemonService:
                 self._onboard_read_failed.discard(device)
                 self._dpi_sig.pop(device, None)
                 self._dpi_next_bound.pop(device, None)
+                self._dpi_quiet_until.pop(device, None)
         self._follow_onboard_profiles(current)
         if self.effects is not None:
             # A host-rendered effect outlives its device otherwise: the thread
@@ -401,7 +406,8 @@ class DaemonService:
                 prev_sig = self._dpi_sig.get(device)
                 self._dpi_sig[device] = sig
                 if (not changed and prev_sig is not None and prev_sig != sig
-                        and (self.dpi_button_switches_profile or self._dpi_next_bound.get(device))):
+                        and (self.dpi_button_switches_profile or self._dpi_next_bound.get(device))
+                        and time.monotonic() >= self._dpi_quiet_until.get(device, 0.0)):
                     changed = True
                     logger.info('%s: DPI moved %s -> %s with the DPI button on '
                                 '"next profile"', device.name, prev_sig, sig)
@@ -445,6 +451,10 @@ class DaemonService:
                 logger.info('%s switched profile on the mouse (onboard %s, DPI %s); '
                             'loading profile %r', device.name, now, sig, nxt)
                 self._switch(device, entry)
+                # One press counts once: the DPI read swings while the mouse
+                # switches (to (0, (0, 0)) and back), so stay quiet for a few
+                # seconds (v1.7.27).
+                self._dpi_quiet_until[device] = time.monotonic() + 5.0
                 # Absorb whatever our own switch changed, so it is not read
                 # back as another button press.
                 try:

@@ -97,7 +97,8 @@ def test_onboard_profile_change_cycles_the_pc_profile(tmp_path):
         device.get_active_onboard_profile = lambda: 2
         service._follow_onboard_profiles(service.manager.devices)
         assert service.profiles.active(serial) == 'Two'
-        # Pressed again: wraps back to the first profile.
+        # Pressed again (debounce window over): wraps back to the first profile.
+        service._dpi_quiet_until[device] = 0.0
         device.get_active_onboard_profile = lambda: 3
         service._follow_onboard_profiles(service.manager.devices)
         assert service.profiles.active(serial) == 'One'
@@ -145,6 +146,7 @@ def test_dpi_stage_change_cycles_when_button_is_next_profile(tmp_path):
         state['stage'] = 2                                       # button pressed
         service._follow_onboard_profiles(service.manager.devices)
         assert service.profiles.active(serial) == 'Two'
+        service._dpi_quiet_until[device] = 0.0                   # debounce window over
         state['stage'] = 3
         service._follow_onboard_profiles(service.manager.devices)
         assert service.profiles.active(serial) == 'One'
@@ -245,5 +247,34 @@ def test_settings_roundtrip_includes_dpi_button(tmp_path):
         out = service.rpc_settings_set(dpi_button_switches_profile=True)
         assert out['dpi_button_switches_profile'] is True
         assert service.rpc_settings_get()['dpi_button_switches_profile'] is True
+    finally:
+        service.stop()
+
+
+def test_one_press_counts_once_despite_the_dpi_swing(tmp_path):
+    """A press makes the DPI read swing (e.g. to (0, (0, 0)) mid-switch and
+    back); that must be one profile switch, not two (v1.7.27)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.dpi_button_switches_profile = True
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        state = {'dpi': (2400, 2400)}
+        device.get_active_onboard_profile = lambda: None
+        device.get_dpi_stages = lambda: (4, [])
+        device.get_dpi = lambda: state['dpi']
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda p, b, layer='normal': {'action': 'profile:next'}
+        service._follow_onboard_profiles(service.manager.devices)   # diagnose
+        assert service.profiles.active(serial) == 'One'
+        state['dpi'] = (0, 0)                                        # press: mid-switch read
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+        state['dpi'] = (2400, 2400)                                  # read back to normal
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'              # not switched back
     finally:
         service.stop()
