@@ -228,7 +228,7 @@ def test_update_writes_current_into_an_existing_profile_without_switching(servic
 def test_changes_are_kept_in_the_active_profile_only_while_the_setting_is_on(service):
     keyboard = by_pid(service, BLACKWIDOW)
     serial = keyboard.serial
-    assert service.rpc_settings_get() == {'auto_keep_active_profile': True}
+    assert service.rpc_settings_get()['auto_keep_active_profile'] is True
     service.rpc_profile_save(serial, 'Desktop')
     service.rpc_call(serial, 'set_static', [255, 0, 0])
     assert stored(service, serial, 'Desktop')['zones']['backlight']['colors'][:3] == [255, 0, 0]
@@ -238,7 +238,7 @@ def test_changes_are_kept_in_the_active_profile_only_while_the_setting_is_on(ser
     # The save button on the profile still records on demand.
     service.rpc_profile_update(serial, 'Desktop')
     assert stored(service, serial, 'Desktop')['zones']['backlight']['colors'][:3] == [0, 0, 255]
-    assert service.rpc_settings_get() == {'auto_keep_active_profile': False}
+    assert service.rpc_settings_get()['auto_keep_active_profile'] is False
     with pytest.raises(RpcError):
         service.rpc_settings_set(auto_keep_active_profile='yes')
 

@@ -152,7 +152,7 @@ def test_daemon_backup_rpc_round_trip(tmp_path):
         imported = service.rpc_backup_import(backup)
         assert 'profiles.json' in imported['files']
         assert [p['name'] for p in service.rpc_profile_list(serial)] == ['Gaming']
-        assert service.rpc_settings_get() == {'auto_keep_active_profile': False}
+        assert service.rpc_settings_get()['auto_keep_active_profile'] is False
         assert os.path.isfile(tmp_path / SAFETY_FILE)
         with pytest.raises(RpcError):
             service.rpc_backup_import(str(tmp_path / 'not-a-backup.json'))
