@@ -40,6 +40,7 @@ from .codes import (
 from .hook import FilterHook, KeyEvent
 from .inject import Injector
 from .macros import MacroError, MacroStore, held_keys
+from .keyboard import KeyHook
 from .mouse import BUTTON_KEYS, ButtonHook
 
 #: Macro keys of boards that upstream does not say have them: the BlackWidow
@@ -190,7 +191,7 @@ class KeyService:
 
     def __init__(self, backend, macros: Optional[MacroStore] = None, injector=None,
                  hook=None, launcher: Optional[Callable[[str], None]] = None,
-                 data: Optional[dict] = None, mouse_hook=None):
+                 data: Optional[dict] = None, mouse_hook=None, key_hook=None):
         self.backend = backend
         self.data = data or load_key_data()
         self.macros = macros if macros is not None else MacroStore()
@@ -226,6 +227,11 @@ class KeyService:
         #: (delay, interval) for those repeats; Windows' own when ``None``.
         self.repeat_timing: Optional[Callable[[], tuple]] = None
         self.mouse_hook = mouse_hook if mouse_hook is not None else ButtonHook(self.handle_button)
+        #: Watches single keys (e.g. F13) for actions like the DPI-button
+        #: profile switch; watched keys are swallowed (v1.7.30).
+        self.key_hook = key_hook if key_hook is not None else KeyHook(self.handle_watched_key)
+        #: vk -> callback for the watched keys.
+        self._watched: dict = {}
 
     # -- lifecycle ---------------------------------------------------------
     def start(self) -> bool:
@@ -233,10 +239,36 @@ class KeyService:
             self._worker = threading.Thread(target=self._work_loop, name='key-actions',
                                             daemon=True)
             self._worker.start()
+        if self._watched:
+            self.key_hook.start()
         running = self.hook.start()
         if not running:
             logger.info('the key filter is not available; keyboards keep their own Fn layer')
         return running
+
+    def watch_key(self, vk: int, on_press: Callable[[], None]) -> None:
+        """Call `on_press` when the key `vk` is pressed; the key is swallowed."""
+        with self._lock:
+            self._watched[vk] = on_press
+        if self.running or getattr(self.key_hook, 'running', False):
+            self.key_hook.start()
+
+    def unwatch_key(self, vk: int) -> None:
+        with self._lock:
+            self._watched.pop(vk, None)
+        if not self._watched and getattr(self.key_hook, 'running', False):
+            self.key_hook.stop()
+
+    def handle_watched_key(self, vk: int, down: bool) -> bool:
+        with self._lock:
+            callback = self._watched.get(vk)
+        if callback is None or not down:
+            return False
+        try:
+            callback()
+        except Exception:  # noqa: BLE001 - a hook must never raise
+            logger.exception('watched key %s handler failed', vk)
+        return True
 
     @property
     def running(self) -> bool:
@@ -250,6 +282,7 @@ class KeyService:
             self.detach(binding.device)
         self.refresh_buttons()
         self.hook.stop()
+        self.key_hook.stop()
         if self._worker is not None:
             self._work.put(None)
             self._worker.join(timeout=2.0)

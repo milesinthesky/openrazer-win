@@ -351,3 +351,49 @@ def test_dpi_button_press_switches_profile_immediately(tmp_path):
         assert service.profiles.active(serial) == 'One'
     finally:
         service.stop()
+
+
+def test_trigger_key_is_configurable_and_press_cycles(tmp_path):
+    """The DPI-button trigger key is a setting (f13..f24); a press of that key
+    loads the next profile immediately (v1.7.31)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        # settings round-trip + validation
+        assert service.rpc_settings_get()['dpi_button_trigger_key'] == 'f13'
+        out = service.rpc_settings_set(dpi_button_trigger_key='f24')
+        assert out['dpi_button_trigger_key'] == 'f24'
+        assert service._trigger_vk('f24') == 0x87
+        assert service._trigger_vk('f13') == 0x7C
+        assert service._trigger_vk('x') is None
+        try:
+            service.rpc_settings_set(dpi_button_trigger_key='x')
+            assert False, 'should reject'
+        except Exception:
+            pass
+        # the key hook registers the configured vk and a press cycles
+        device = _mouse(service)
+        serial = device.serial
+        service.dpi_button_switches_profile = True
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        watched = {}
+        class FakeKeys:
+            def watch_key(self, vk, cb):
+                watched[vk] = cb
+            def unwatch_key(self, vk):
+                watched.pop(vk, None)
+            def start(self):
+                pass
+            def stop(self):
+                pass
+        service.keys = FakeKeys()
+        service._watch_dpi_buttons(service.manager.devices)
+        assert 0x87 in watched                      # f24, the configured key
+        watched[0x87]()
+        assert service.profiles.active(serial) == 'Two'
+        service._dpi_quiet_until[device] = 0.0
+        watched[0x87]()
+        assert service.profiles.active(serial) == 'One'
+    finally:
+        service.stop()

@@ -173,7 +173,7 @@ pub enum Command {
     /// Change Snap Tap: whichever of `snaptap.set`'s parameters are given.
     SnapTap(Value),
     /// Set a daemon-side setting, e.g. whether the active profile follows changes.
-    Settings { auto_keep_profile: bool, dpi_button: Option<bool> },
+    Settings { auto_keep_profile: bool, dpi_button: Option<bool>, dpi_key: Option<String> },
     /// Export or import a one-file backup of the daemon's settings and profiles.
     Backup { export: bool, path: std::path::PathBuf },
     /// Answer the "which profile for this app?" prompt.
@@ -772,8 +772,8 @@ impl Worker {
                 // switched to half way, and the page should show what is there.
                 self.after_switch(&serial);
             }
-            Command::Settings { auto_keep_profile, dpi_button } => {
-                let result = self.with(|c| c.call("settings.set", json!({ "auto_keep_active_profile": auto_keep_profile, "dpi_button_switches_profile": dpi_button })));
+            Command::Settings { auto_keep_profile, dpi_button, dpi_key } => {
+                let result = self.with(|c| c.call("settings.set", json!({ "auto_keep_active_profile": auto_keep_profile, "dpi_button_switches_profile": dpi_button, "dpi_button_trigger_key": dpi_key })));
                 if let Err(error) = &result {
                     self.toast(error.to_string(), true);
                 }

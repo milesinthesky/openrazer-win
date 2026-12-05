@@ -145,6 +145,9 @@ class DaemonService:
         #: When on, a DPI change not made by us (the mouse's DPI button pressed)
         #: loads the next profile instead (v1.7.26).
         self.dpi_button_switches_profile = self._load_settings().get('dpi_button_switches_profile', False)
+        #: The key the DPI button is bound to in the mouse's onboard memory for a
+        #: host-side press: a function key, F13 by default (v1.7.31).
+        self.dpi_button_trigger_key = self._load_settings().get('dpi_button_trigger_key', 'f13')
         self.manager = DeviceManager(backend=backend, persistence=self.persistence)
         self.effects = (EffectEngine(self.manager, persistence=self.persistence)
                         if enable_effects else None)
@@ -199,6 +202,11 @@ class DaemonService:
         #: Per device, the DpiButtonWatcher reading the mouse's own reports when
         #: dpi_button_switches_profile is on (v1.7.29).
         self._dpi_watchers: dict = {}
+        #: Mice eligible for the DPI-button switch (setting on), for the F13
+        #: trigger key (v1.7.30).
+        self._dpi_key_devices: list = []
+        #: Whether the F13 trigger key is already watched.
+        self._dpi_key_watched = False
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -355,17 +363,41 @@ class DaemonService:
             server.devices_changed()
 
     def _watch_dpi_buttons(self, devices) -> None:
-        """With the DPI-button setting on, read the mouse's own HID reports, so
-        a press switches the profile at once -- the DPI value is not involved
-        (v1.7.29)."""
+        """With the DPI-button setting on, make the press switch the profile at
+        once: watch the mouse's own HID reports (v1.7.29) and the F13 trigger
+        key the button can be bound to in its onboard memory (v1.7.30).  The DPI
+        value is not involved."""
+        self._dpi_key_devices = []
+        if not self.dpi_button_switches_profile:
+            for device, watcher in list(self._dpi_watchers.items()):
+                watcher.stop()
+                del self._dpi_watchers[device]
+            if self._dpi_key_watched and self.keys is not None:
+                vk = self._trigger_vk(self.dpi_button_trigger_key)
+                if vk is not None:
+                    self.keys.unwatch_key(vk)
+                self._dpi_key_watched = False
+            return
         for device in devices:
-            if device in self._dpi_watchers or not self.dpi_button_switches_profile:
+            if getattr(device.info, 'driver', '') == 'mouse' or getattr(device, 'hid_collections', None):
+                self._dpi_key_devices.append(device)
+            if device in self._dpi_watchers:
                 continue
             if not getattr(device, 'hid_collections', None):
                 continue
             watcher = DpiButtonWatcher(lambda d=device: self._dpi_button_pressed(d))
             if watcher.start(device):
                 self._dpi_watchers[device] = watcher
+        if self._dpi_key_devices and self.keys is not None and not self._dpi_key_watched:
+            vk = self._trigger_vk(self.dpi_button_trigger_key)
+            if vk is not None:
+                self.keys.watch_key(vk, self._dpi_key_pressed)
+                self._dpi_key_watched = True
+
+    def _dpi_key_pressed(self) -> None:
+        """The F13 trigger key (sent by the DPI button's onboard binding)."""
+        if self._dpi_key_devices:
+            self._dpi_button_pressed(self._dpi_key_devices[0])
 
     def _dpi_button_pressed(self, device) -> None:
         """The DPI button was pressed: load the next profile right now."""
@@ -1019,9 +1051,11 @@ class DaemonService:
     # -- daemon settings -------------------------------------------------------
     def rpc_settings_get(self) -> dict:
         return {'auto_keep_active_profile': self.auto_keep_active_profile,
-                'dpi_button_switches_profile': self.dpi_button_switches_profile}
+                'dpi_button_switches_profile': self.dpi_button_switches_profile,
+                'dpi_button_trigger_key': self.dpi_button_trigger_key}
 
-    def rpc_settings_set(self, auto_keep_active_profile=None, dpi_button_switches_profile=None) -> dict:
+    def rpc_settings_set(self, auto_keep_active_profile=None, dpi_button_switches_profile=None,
+                         dpi_button_trigger_key=None) -> dict:
         if auto_keep_active_profile is not None:
             if not isinstance(auto_keep_active_profile, bool):
                 raise RpcError(INVALID_PARAMS, 'auto_keep_active_profile must be a boolean')
@@ -1032,7 +1066,33 @@ class DaemonService:
                 raise RpcError(INVALID_PARAMS, 'dpi_button_switches_profile must be a boolean')
             self.dpi_button_switches_profile = dpi_button_switches_profile
             self._save_settings()
+        if dpi_button_trigger_key is not None:
+            vk = self._trigger_vk(dpi_button_trigger_key)
+            if vk is None:
+                raise RpcError(INVALID_PARAMS,
+                               'dpi_button_trigger_key must be f1..f24, got {0!r}'.format(
+                                   dpi_button_trigger_key))
+            if self._dpi_key_watched and self.keys is not None:
+                old_vk = self._trigger_vk(self.dpi_button_trigger_key)
+                if old_vk is not None:
+                    self.keys.unwatch_key(old_vk)
+                self._dpi_key_watched = False
+            self.dpi_button_trigger_key = dpi_button_trigger_key
+            self._save_settings()
         return self.rpc_settings_get()
+
+    @staticmethod
+    def _trigger_vk(key_name) -> Optional[int]:
+        """The Windows virtual-key code for an 'f1'..'f24' name, else None."""
+        if not isinstance(key_name, str):
+            return None
+        name = key_name.strip().lower()
+        if not name.startswith('f') or not name[1:].isdigit():
+            return None
+        n = int(name[1:])
+        if not 1 <= n <= 24:
+            return None
+        return 0x70 + n - 1
 
     def _load_settings(self) -> dict:
         try:
@@ -1095,6 +1155,7 @@ class DaemonService:
         self.persistence.load()
         self.auto_keep_active_profile = self._load_settings().get('auto_keep_active_profile', True)
         self.dpi_button_switches_profile = self._load_settings().get('dpi_button_switches_profile', False)
+        self.dpi_button_trigger_key = self._load_settings().get('dpi_button_trigger_key', 'f13')
         snaptap_settings = getattr(self.snaptap, 'settings', None)
         if snaptap_settings is not None and hasattr(snaptap_settings, 'reload'):
             snaptap_settings.reload()
