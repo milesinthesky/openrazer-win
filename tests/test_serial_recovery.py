@@ -181,3 +181,27 @@ def test_dpi_value_change_also_counts(tmp_path):
         assert service.profiles.active(serial) == 'Two'
     finally:
         service.stop()
+
+
+def test_onboard_profile_read_retries_busy(tmp_path):
+    """A waking dongle answers BUSY to the profile read; it must be retried
+    within the same poll, not skipped for 3 s (v1.7.25)."""
+    from openrazer_win.core.device import DeviceError
+    from openrazer_win.protocol.report import Status
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        calls = {'n': 0}
+
+        def flaky():
+            calls['n'] += 1
+            if calls['n'] < 3:
+                raise DeviceError('busy', status=Status.BUSY)
+            return 2
+
+        device.get_active_onboard_profile = flaky
+        assert service._read_onboard_profile(device) == 2
+        assert calls['n'] == 3
+    finally:
+        service.stop()

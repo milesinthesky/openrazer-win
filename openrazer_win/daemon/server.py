@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 
 from .._version import __version__
 from ..core.device import DeviceError, RazerDevice
+from ..protocol.report import Status
 from ..core.manager import DeviceManager
 from ..core.persistence import Persistence
 from ..chroma import PORT as CHROMA_PORT
@@ -334,6 +335,19 @@ class DaemonService:
             # OpenRGB's clients are told, and ask for the devices again.
             server.devices_changed()
 
+    @staticmethod
+    def _read_onboard_profile(device) -> Optional[int]:
+        """The onboard active profile, retrying BUSY replies (a waking dongle
+        answers BUSY to this read; v1.7.25)."""
+        for attempt in range(3):
+            try:
+                return device.get_active_onboard_profile()
+            except DeviceError as error:
+                if getattr(error, 'status', None) != Status.BUSY or attempt == 2:
+                    raise
+                time.sleep(0.05)
+        return None
+
     def _follow_onboard_profiles(self, devices) -> None:
         """Follow the mouse's own profile switching PC-side (v1.7.20, v1.7.23).
 
@@ -349,9 +363,11 @@ class DaemonService:
         When either moves, the PC-side profile is stepped to the next one.
         """
         for device in devices:
-            # Signal A: the onboard active profile register.
+            # Signal A: the onboard active profile register.  A wireless
+            # dongle answers BUSY while waking up, so retry a BUSY reply a
+            # few times within the same poll (v1.7.25).
             try:
-                now = device.get_active_onboard_profile()
+                now = self._read_onboard_profile(device)
             except Exception as error:  # noqa: BLE001 - a busy device is left for next time
                 now = None
                 if device not in self._onboard_read_failed:
