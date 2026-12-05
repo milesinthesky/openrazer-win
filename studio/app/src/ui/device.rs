@@ -211,6 +211,12 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         Tab::Power => power(app, ui, &device, snap),
         Tab::Profiles => profiles(app, ui, &device, snap),
         Tab::Keys => {
+            let mut dpi_switch = snap.daemon_settings.get("dpi_button_switches_profile").and_then(|v| v.as_bool()).unwrap_or(false);
+            let keep = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
+            if widgets::toggle_row(ui, t("The DPI button switches profile"), t("Each press of the mouse's DPI button loads the next profile; the profile's own DPI is applied right after."), &mut dpi_switch) {
+                app.send(Command::Settings { auto_keep_profile: keep, dpi_button: Some(dpi_switch) });
+            }
+            ui.add_space(theme::GAP);
             super::macros::device_keys(app, ui, &device, snap);
             if snap.details.get(&device.serial).and_then(|d| d.caps.as_ref()).is_some_and(|c| c["onboard_buttons"] == true) {
                 ui.add_space(theme::GAP);
@@ -824,7 +830,7 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, device: &Device, snap: &Snapshot) 
             widgets::panel(ui, t("Active profile"), |ui| {
                 let mut on = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
                 if widgets::toggle_row(ui, t("Keep the active profile up to date"), t("On: every change is written into the active profile as you make it. Off: changes stay on the device; use the save button on a profile to record them."), &mut on) {
-                    app.send(Command::Settings { auto_keep_profile: on });
+                    app.send(Command::Settings { auto_keep_profile: on, dpi_button: None });
                 }
             });
             return;

@@ -205,3 +205,45 @@ def test_onboard_profile_read_retries_busy(tmp_path):
         assert calls['n'] == 3
     finally:
         service.stop()
+
+
+def test_dpi_button_setting_switches_profile_on_external_dpi_change(tmp_path):
+    """With dpi_button_switches_profile on, a DPI change not made by us (the
+    DPI button pressed, bound to a DPI action) loads the next profile -- even
+    when the onboard binding is not profile:next (v1.7.26)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.dpi_button_switches_profile = True
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        state = {'dpi': (800, 800)}
+        device.get_active_onboard_profile = lambda: None
+        device.get_dpi_stages = lambda: (1, [])
+        device.get_dpi = lambda: state['dpi']
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda p, b, layer='normal': {'action': 'dpi:cycle'}
+        service._follow_onboard_profiles(service.manager.devices)   # diagnose
+        assert service.profiles.active(serial) == 'One'
+        state['dpi'] = (1600, 1600)                                 # button pressed
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+        # Our own DPI write is absorbed: no further switch.
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'Two'
+    finally:
+        service.stop()
+
+
+def test_settings_roundtrip_includes_dpi_button(tmp_path):
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        assert service.rpc_settings_get()['dpi_button_switches_profile'] is False
+        out = service.rpc_settings_set(dpi_button_switches_profile=True)
+        assert out['dpi_button_switches_profile'] is True
+        assert service.rpc_settings_get()['dpi_button_switches_profile'] is True
+    finally:
+        service.stop()

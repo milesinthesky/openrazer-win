@@ -141,6 +141,9 @@ class DaemonService:
         #: The Profiles tab in Studio switches it; off, only the save button
         #: on a profile records what the device has now.
         self.auto_keep_active_profile = self._load_settings().get('auto_keep_active_profile', True)
+        #: When on, a DPI change not made by us (the mouse's DPI button pressed)
+        #: loads the next profile instead (v1.7.26).
+        self.dpi_button_switches_profile = self._load_settings().get('dpi_button_switches_profile', False)
         self.manager = DeviceManager(backend=backend, persistence=self.persistence)
         self.effects = (EffectEngine(self.manager, persistence=self.persistence)
                         if enable_effects else None)
@@ -398,7 +401,7 @@ class DaemonService:
                 prev_sig = self._dpi_sig.get(device)
                 self._dpi_sig[device] = sig
                 if (not changed and prev_sig is not None and prev_sig != sig
-                        and self._dpi_next_bound.get(device)):
+                        and (self.dpi_button_switches_profile or self._dpi_next_bound.get(device))):
                     changed = True
                     logger.info('%s: DPI moved %s -> %s with the DPI button on '
                                 '"next profile"', device.name, prev_sig, sig)
@@ -957,13 +960,19 @@ class DaemonService:
 
     # -- daemon settings -------------------------------------------------------
     def rpc_settings_get(self) -> dict:
-        return {'auto_keep_active_profile': self.auto_keep_active_profile}
+        return {'auto_keep_active_profile': self.auto_keep_active_profile,
+                'dpi_button_switches_profile': self.dpi_button_switches_profile}
 
-    def rpc_settings_set(self, auto_keep_active_profile=None) -> dict:
+    def rpc_settings_set(self, auto_keep_active_profile=None, dpi_button_switches_profile=None) -> dict:
         if auto_keep_active_profile is not None:
             if not isinstance(auto_keep_active_profile, bool):
                 raise RpcError(INVALID_PARAMS, 'auto_keep_active_profile must be a boolean')
             self.auto_keep_active_profile = auto_keep_active_profile
+            self._save_settings()
+        if dpi_button_switches_profile is not None:
+            if not isinstance(dpi_button_switches_profile, bool):
+                raise RpcError(INVALID_PARAMS, 'dpi_button_switches_profile must be a boolean')
+            self.dpi_button_switches_profile = dpi_button_switches_profile
             self._save_settings()
         return self.rpc_settings_get()
 
@@ -1027,6 +1036,7 @@ class DaemonService:
         self.macros.reload()
         self.persistence.load()
         self.auto_keep_active_profile = self._load_settings().get('auto_keep_active_profile', True)
+        self.dpi_button_switches_profile = self._load_settings().get('dpi_button_switches_profile', False)
         snaptap_settings = getattr(self.snaptap, 'settings', None)
         if snaptap_settings is not None and hasattr(snaptap_settings, 'reload'):
             snaptap_settings.reload()
