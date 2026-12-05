@@ -447,7 +447,7 @@ pub const RU: &[(&str, &str)] = &[
     ("Profile “{}” is now active", "Профиль «{}» теперь активен"),
     ("Profile “{}” deleted", "Профиль «{}» удалён"),
     ("The DPI button switches profile", "DPI 按钮切换配置文件"),
-    ("Each press of the mouse's DPI button loads the next profile; the profile's own DPI is applied right after.", "每次按下鼠标 DPI 按钮都会加载下一个配置文件；随后立即应用该配置文件自身的 DPI。"),
+    ("Each press of the mouse's DPI button loads the next profile at once, read from the mouse's own reports; the DPI itself is not touched.", "Каждое нажатие кнопки DPI мыши сразу загружает следующий профиль — нажатие читается из собственных отчётов мыши; сам DPI не трогается."),
     ("{} just came to the front", "{} 刚刚切换到前台"),
     ("No profile is linked to it yet. Which profile should it use?", "还没有为它关联任何配置文件。要让它使用哪个配置文件？"),
     ("There are no profiles yet — make one on a device's Profiles tab first.", "还没有任何配置文件——请先在设备的「配置文件」选项卡中创建一个。"),

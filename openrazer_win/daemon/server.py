@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 
 from .._version import __version__
 from ..core.device import DeviceError, RazerDevice
+from ..keys.dpibutton import DpiButtonWatcher
 from ..protocol.report import Status
 from ..core.manager import DeviceManager
 from ..core.persistence import Persistence
@@ -195,6 +196,9 @@ class DaemonService:
         #: press makes the DPI read swing (to (0, (0, 0)) mid-switch and back),
         #: which must count as a single press (v1.7.27).
         self._dpi_quiet_until: dict = {}
+        #: Per device, the DpiButtonWatcher reading the mouse's own reports when
+        #: dpi_button_switches_profile is on (v1.7.29).
+        self._dpi_watchers: dict = {}
         #: Switched on and off by the user, and remembered beside the lighting.
         self.integrations = integrations if integrations is not None else IntegrationSettings(
             os.path.join(os.path.dirname(self.persistence.path), 'integrations.json'))
@@ -290,6 +294,9 @@ class DaemonService:
         self.snaptap.stop()
         if self.keys is not None:
             self.keys.stop()
+        for watcher in list(self._dpi_watchers.values()):
+            watcher.stop()
+        self._dpi_watchers.clear()
         self.manager.close()
 
     def poll_hotplug(self, force_bluetooth: bool = False) -> None:
@@ -331,7 +338,11 @@ class DaemonService:
                 self._dpi_sig.pop(device, None)
                 self._dpi_next_bound.pop(device, None)
                 self._dpi_quiet_until.pop(device, None)
+                watcher = self._dpi_watchers.pop(device, None)
+                if watcher is not None:
+                    watcher.stop()
         self._follow_onboard_profiles(current)
+        self._watch_dpi_buttons(current)
         if self.effects is not None:
             # A host-rendered effect outlives its device otherwise: the thread
             # keeps writing to hardware that is no longer listed, which cannot
@@ -342,6 +353,38 @@ class DaemonService:
         if server is not None:
             # OpenRGB's clients are told, and ask for the devices again.
             server.devices_changed()
+
+    def _watch_dpi_buttons(self, devices) -> None:
+        """With the DPI-button setting on, read the mouse's own HID reports, so
+        a press switches the profile at once -- the DPI value is not involved
+        (v1.7.29)."""
+        for device in devices:
+            if device in self._dpi_watchers or not self.dpi_button_switches_profile:
+                continue
+            if not getattr(device, 'hid_collections', None):
+                continue
+            watcher = DpiButtonWatcher(lambda d=device: self._dpi_button_pressed(d))
+            if watcher.start(device):
+                self._dpi_watchers[device] = watcher
+
+    def _dpi_button_pressed(self, device) -> None:
+        """The DPI button was pressed: load the next profile right now."""
+        if time.monotonic() < self._dpi_quiet_until.get(device, 0.0):
+            return
+        names = self.profiles.names(device.serial)
+        if not names:
+            return
+        active = self.profiles.active(device.serial)
+        index = names.index(active) if active in names else -1
+        nxt = names[(index + 1) % len(names)]
+        try:
+            entry = self.profiles.get(device.serial, nxt)
+            logger.info('%s: DPI button pressed; loading profile %r', device.name, nxt)
+            self._switch(device, entry)
+            self._dpi_quiet_until[device] = time.monotonic() + 5.0
+        except Exception:  # noqa: BLE001 - the press is logged, just not followed
+            logger.warning('could not switch profile on the DPI button of %s',
+                           device.name, exc_info=True)
 
     @staticmethod
     def _read_onboard_profile(device) -> Optional[int]:
@@ -395,22 +438,27 @@ class DaemonService:
             changed = now is not None and previous is not None and previous != now
 
             # Signal B: the active DPI stage and the current DPI value (only
-            # meaningful with "next profile").  An onboard profile switch moves
-            # the DPI even when the stage index stays.
+            # meaningful with "next profile" or the DPI-button setting).  A read
+            # of stage 0 / DPI (0, 0) is the mouse asleep or mid-switch, not a
+            # press: ignored entirely, so sleep/wake never switches profiles
+            # (v1.7.28).
             sig = None
             try:
                 sig = (device.get_dpi_stages()[0], device.get_dpi())
             except Exception:  # noqa: BLE001 - left for next time
                 pass
-            if sig is not None:
+            if sig is not None and sig[0] >= 1 and sig[1] != (0, 0):
                 prev_sig = self._dpi_sig.get(device)
                 self._dpi_sig[device] = sig
                 if (not changed and prev_sig is not None and prev_sig != sig
-                        and (self.dpi_button_switches_profile or self._dpi_next_bound.get(device))
+                        and self._dpi_next_bound.get(device)
                         and time.monotonic() >= self._dpi_quiet_until.get(device, 0.0)):
                     changed = True
                     logger.info('%s: DPI moved %s -> %s with the DPI button on '
                                 '"next profile"', device.name, prev_sig, sig)
+            elif sig is not None:
+                logger.debug('%s: DPI read %s looks asleep/mid-switch, ignored',
+                             device.name, sig)
 
             if device not in self._onboard_seen:
                 # First poll: diagnose once -- what the mouse is on, and what

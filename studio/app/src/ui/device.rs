@@ -213,7 +213,7 @@ pub fn page(app: &mut App, ui: &mut egui::Ui, snap: &Snapshot) {
         Tab::Keys => {
             let mut dpi_switch = snap.daemon_settings.get("dpi_button_switches_profile").and_then(|v| v.as_bool()).unwrap_or(false);
             let keep = snap.daemon_settings.get("auto_keep_active_profile").and_then(|v| v.as_bool()).unwrap_or(true);
-            if widgets::toggle_row(ui, t("The DPI button switches profile"), t("Each press of the mouse's DPI button loads the next profile; the profile's own DPI is applied right after."), &mut dpi_switch) {
+            if widgets::toggle_row(ui, t("The DPI button switches profile"), t("Each press of the mouse's DPI button loads the next profile at once, read from the mouse's own reports; the DPI itself is not touched."), &mut dpi_switch) {
                 app.send(Command::Settings { auto_keep_profile: keep, dpi_button: Some(dpi_switch) });
             }
             ui.add_space(theme::GAP);

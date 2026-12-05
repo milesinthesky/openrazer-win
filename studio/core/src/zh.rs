@@ -434,7 +434,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Profile “{}” is now active", "配置文件“{}”已激活"),
     ("Profile “{}” deleted", "已删除配置文件“{}”"),
     ("The DPI button switches profile", "DPI 按钮切换配置文件"),
-    ("Each press of the mouse's DPI button loads the next profile; the profile's own DPI is applied right after.", "每次按下鼠标 DPI 按钮都会加载下一个配置文件；随后立即应用该配置文件自身的 DPI。"),
+    ("Each press of the mouse's DPI button loads the next profile at once, read from the mouse's own reports; the DPI itself is not touched.", "每次按下鼠标 DPI 按钮都会立即加载下一个配置文件——按下动作直接从鼠标自身的报告中读取；完全不涉及 DPI。"),
     ("{} just came to the front", "{} 刚刚切换到前台"),
     ("No profile is linked to it yet. Which profile should it use?", "还没有为它关联任何配置文件。要让它使用哪个配置文件？"),
     ("There are no profiles yet — make one on a device's Profiles tab first.", "还没有任何配置文件——请先在设备的「配置文件」选项卡中创建一个。"),

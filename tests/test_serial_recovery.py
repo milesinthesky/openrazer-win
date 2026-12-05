@@ -209,10 +209,9 @@ def test_onboard_profile_read_retries_busy(tmp_path):
         service.stop()
 
 
-def test_dpi_button_setting_switches_profile_on_external_dpi_change(tmp_path):
-    """With dpi_button_switches_profile on, a DPI change not made by us (the
-    DPI button pressed, bound to a DPI action) loads the next profile -- even
-    when the onboard binding is not profile:next (v1.7.26)."""
+def test_dpi_setting_does_not_use_dpi_changes(tmp_path):
+    """With the setting on, presses come from the mouse's own HID reports, not
+    from DPI changes: a DPI move must not switch the profile (v1.7.29)."""
     service = make_service(tmp_path, product_ids=(MOUSE,))
     service.start()
     try:
@@ -228,13 +227,9 @@ def test_dpi_button_setting_switches_profile_on_external_dpi_change(tmp_path):
         device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
         device.get_button_binding = lambda p, b, layer='normal': {'action': 'dpi:cycle'}
         service._follow_onboard_profiles(service.manager.devices)   # diagnose
-        assert service.profiles.active(serial) == 'One'
-        state['dpi'] = (1600, 1600)                                 # button pressed
+        state['dpi'] = (1600, 1600)                                  # DPI changed
         service._follow_onboard_profiles(service.manager.devices)
-        assert service.profiles.active(serial) == 'Two'
-        # Our own DPI write is absorbed: no further switch.
-        service._follow_onboard_profiles(service.manager.devices)
-        assert service.profiles.active(serial) == 'Two'
+        assert service.profiles.active(serial) == 'One'              # no switch
     finally:
         service.stop()
 
@@ -264,17 +259,95 @@ def test_one_press_counts_once_despite_the_dpi_swing(tmp_path):
         service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
         state = {'dpi': (2400, 2400)}
         device.get_active_onboard_profile = lambda: None
-        device.get_dpi_stages = lambda: (4, [])
+        state['stage'] = 4
+        device.get_dpi_stages = lambda: (state['stage'], [])
         device.get_dpi = lambda: state['dpi']
         device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
         device.get_button_binding = lambda p, b, layer='normal': {'action': 'profile:next'}
         service._follow_onboard_profiles(service.manager.devices)   # diagnose
         assert service.profiles.active(serial) == 'One'
-        state['dpi'] = (0, 0)                                        # press: mid-switch read
+        state['stage'] = 5                                           # press: stage moves
         service._follow_onboard_profiles(service.manager.devices)
         assert service.profiles.active(serial) == 'Two'
-        state['dpi'] = (2400, 2400)                                  # read back to normal
+        service._dpi_quiet_until[device] = 0.0                       # debounce over
+        state['stage'] = 4                                           # and back
         service._follow_onboard_profiles(service.manager.devices)
-        assert service.profiles.active(serial) == 'Two'              # not switched back
+        assert service.profiles.active(serial) == 'One'              # one press = one switch
+    finally:
+        service.stop()
+
+
+def test_sleep_wake_readings_never_switch_profile(tmp_path):
+    """A sleeping mouse reads stage 0 / DPI (0, 0); that must never count as a
+    DPI-button press (v1.7.28)."""
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.dpi_button_switches_profile = True
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        state = {'stage': 4, 'dpi': (2400, 2400)}
+        device.get_active_onboard_profile = lambda: None
+        device.get_dpi_stages = lambda: (state['stage'], [])
+        device.get_dpi = lambda: state['dpi']
+        device.get_buttons = lambda: [{'id': 0x60, 'name': 'dpi'}]
+        device.get_button_binding = lambda p, b, layer='normal': {'action': 'dpi:cycle'}
+        service._follow_onboard_profiles(service.manager.devices)   # diagnose
+        assert service.profiles.active(serial) == 'One'
+        state['stage'], state['dpi'] = 0, (0, 0)                     # mouse sleeps
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+        state['stage'], state['dpi'] = 4, (2400, 2400)               # wakes up
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'              # still no switch
+        # A real stage change with the button NOT bound to next-profile is a
+        # plain DPI change: the setting's presses come from the HID watcher.
+        state['stage'] = 5
+        service._follow_onboard_profiles(service.manager.devices)
+        assert service.profiles.active(serial) == 'One'
+    finally:
+        service.stop()
+
+
+def test_dpi_button_press_switches_profile_immediately(tmp_path):
+    """With the setting on, the mouse's own HID report of the DPI button press
+    switches the profile at once -- no DPI involved (v1.7.29)."""
+    import time
+    from openrazer_win.hid.base import HidDeviceInfo
+    from openrazer_win.hid.fake import FakeInputReader
+    service = make_service(tmp_path, product_ids=(MOUSE,))
+    service.start()
+    try:
+        device = _mouse(service)
+        serial = device.serial
+        service.dpi_button_switches_profile = True
+        service.profiles.put(serial, 'One', {'zones': {}}, activate=True)
+        service.profiles.put(serial, 'Two', {'zones': {}}, activate=False)
+        backend = service.manager.backend
+        fake = next(d for d in backend.devices if d.info.product_id == MOUSE)
+        keys_info = HidDeviceInfo(path=device.transport.info.path + '&keys',
+                                  vendor_id=0x1532, product_id=MOUSE, interface=1,
+                                  usage_page=0x01, usage=0x02, input_length=8,
+                                  product='fake keys')
+        device.hid_collections = [device.transport.info, keys_info]
+        backend.open_input = lambda info: FakeInputReader(fake, info)
+        service._watch_dpi_buttons(service.manager.devices)
+        assert device in service._dpi_watchers
+        fake.input_reports.put(bytes([0x00, 0x20]) + bytes(6))       # button 6 down
+        for _ in range(40):
+            if service.profiles.active(serial) == 'Two':
+                break
+            time.sleep(0.05)
+        assert service.profiles.active(serial) == 'Two'
+        fake.input_reports.put(bytes([0x00, 0x00]) + bytes(6))       # release
+        service._dpi_quiet_until[device] = 0.0
+        fake.input_reports.put(bytes([0x00, 0x20]) + bytes(6))       # press again
+        for _ in range(40):
+            if service.profiles.active(serial) == 'One':
+                break
+            time.sleep(0.05)
+        assert service.profiles.active(serial) == 'One'
     finally:
         service.stop()
